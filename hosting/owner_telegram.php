@@ -42,7 +42,6 @@ function hl_post(string $url, array $body, array $headers = []): array {
         }]);
     $ok = curl_exec($c);
     $status = curl_getinfo($c, CURLINFO_RESPONSE_CODE);
-    curl_close($c);
     if ($ok === false || $status !== 200) throw new RuntimeException('House Lights response is unconfirmed.');
     $value = json_decode($response, true, 16, JSON_THROW_ON_ERROR);
     if (!is_array($value)) throw new RuntimeException('House Lights response is invalid.');
