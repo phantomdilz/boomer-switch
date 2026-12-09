@@ -188,7 +188,7 @@ For SMTP, `mail` holds `transport: smtp`, `host`, numeric `port`, `sender`.
 It can also hold `username`, `password`, and Boolean `implicit_tls`.
 SMTP always uses certificate-verified TLS. Its socket operations have a 5-second timeout each.
 The hosting request limit provides the outer deadline.
-Optional `mail.sender_name` sets the From display name and site name in the guest verification message.
+Optional `mail.sender_name` sets the From display name and the site name in the body of the guest verification message (the subject stays "House Lights").
 Optional `mail.owner_name` names the inviter in its subject and body. Each is 1 to 100 characters on one line.
 
 For the existing local mail facility, use `transport: sendmail`, an absolute `executable`, `sender`.
