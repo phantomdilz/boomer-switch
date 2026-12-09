@@ -227,7 +227,7 @@ def test_smtp_uses_certificate_verified_tls_before_login_and_closes_on_send(monk
             calls.append('close')
     monkeypatch.setattr(website_mail.smtplib, 'SMTP', SMTP)
     message = EmailMessage()
-    message['From'], message['To'] = 'sender@example.invalid', 'guest@example.invalid'
+    message['From'], message['To'] = 'Example Lights <sender@example.invalid>', 'guest@example.invalid'
     website_mail.SMTPTransport('smtp.invalid', 587, 'user', 'secret').send(message)
     assert calls == [('connect', 5), 'tls', 'login', 'send', 'close']
 
@@ -240,7 +240,7 @@ def test_sendmail_has_absolute_fixed_command_timeout_and_no_shell(monkeypatch):
     monkeypatch.setattr(website_mail.subprocess, 'run', lambda *args, **kwargs: calls.append((args, kwargs)))
     executable = str(Path('sendmail').resolve())
     message = EmailMessage()
-    message['From'], message['To'] = 'sender@example.invalid', 'guest@example.invalid'
+    message['From'], message['To'] = 'Example Lights <sender@example.invalid>', 'guest@example.invalid'
     website_mail.SendmailTransport(executable).send(message)
     args, kwargs = calls[0]
     assert args[0] == [executable, '-i', '-f', 'sender@example.invalid', '--', 'guest@example.invalid']
@@ -631,3 +631,21 @@ def test_verification_mail_states_ten_minute_lifetime(hosted):
     store.start(raw, "Guest", "guest@example.invalid")
     assert app.mail.deliver() == 1
     assert "expires in 10 minutes" in transport.messages[-1].get_content()
+    assert transport.messages[-1]["Message-ID"].endswith("@example.invalid>")
+
+
+def test_verification_mail_names_owner_and_sender(tmp_path):
+    store = RegistrationStore(tmp_path, mode="production")
+    transport = FakeTransport()
+    mail = WebsiteMail(store, transport, 'sender@example.invalid', sender_name='Example Lights', owner_name='Alex Example')
+    store.start(store.browser(store.invitation()["token"]), "Guest", "guest@example.invalid")
+    assert mail.deliver() == 1
+    message = transport.messages[-1]
+    assert message["From"].addresses[0].display_name == 'Example Lights'
+    assert message["From"].addresses[0].addr_spec == 'sender@example.invalid'
+    assert message["Subject"] == "Your House Lights invite from Alex Example"
+    body = message.get_content()
+    assert "Alex Example invited you to Example Lights" in body and "expires in 10 minutes" in body
+    assert "you can ignore this email" in body
+    with pytest.raises(ValueError):
+        WebsiteMail(store, transport, 'sender@example.invalid', owner_name='a\nb')

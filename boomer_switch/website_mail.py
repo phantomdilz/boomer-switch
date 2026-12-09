@@ -1,5 +1,6 @@
 """Deliver committed registration mail through the configured website transport."""
 
+from email.headerregistry import Address
 from email.message import EmailMessage
 import smtplib
 import ssl
@@ -14,7 +15,11 @@ from .mail_signing import MessagePreparationError, message_bytes
 class WebsiteMail:
     """Claim each message once and retain ambiguous outcomes without automatic retry."""
 
-    def __init__(self, store, transport, sender, owner=None, *, owner_notifications=None):
+    def __init__(self, store, transport, sender, owner=None, *, owner_notifications=None, sender_name=None, owner_name=None):
+        for label in (sender_name, owner_name):
+            if label is not None and (not isinstance(label, str) or not 1 <= len(label) <= 100 or '\r' in label or '\n' in label):
+                raise ValueError("Use a name of 1 through 100 characters on one line.")
+        self.sender_name, self.owner_name = sender_name, owner_name
         self.store, self.transport = store, transport
         self.sender, self.owner = store._email(sender), store._email(owner) if owner is not None else None
         self.owner_notifications = owner_notifications
@@ -60,13 +65,18 @@ class WebsiteMail:
                     message = self.owner_notifications.prepare(db, row)
                 else:
                     message = EmailMessage()
-                    message["From"] = self.sender
                     message["To"] = row["email"] if row["kind"] == "code" else self.owner
-                    message["Message-ID"] = f"<house-lights-{row['id']}.{self.store._setting(db, 'mail_identity')}@localhost>"
+                    identity = f"house-lights-{row['id']}.{self.store._setting(db, 'mail_identity')}"
                     if row["kind"] == "code":
-                        message["Subject"] = "House Lights verification code"
-                        message.set_content(f"Your verification code is {row['code']}. It expires in {self.store.CODE_SECONDS // 60} minutes.\n")
+                        site = self.sender_name or "House Lights"
+                        message["From"] = Address(display_name=self.sender_name, addr_spec=self.sender) if self.sender_name else self.sender
+                        message["Message-ID"] = f"<{identity}@{self.sender.rpartition('@')[2]}>"
+                        who = f"{self.owner_name} invited you to {site}" if self.owner_name else f"You asked to use {site}"
+                        message["Subject"] = f"Your House Lights invite from {self.owner_name}" if self.owner_name else "Your House Lights verification code"
+                        message.set_content(f"Hi,\n\n{who}. Your verification code is {row['code']}. It expires in {self.store.CODE_SECONDS // 60} minutes.\n\nIf you didn't request this, you can ignore this email.\n\n{site}\n")
                     else:
+                        message["From"] = self.sender
+                        message["Message-ID"] = f"<{identity}@localhost>"
                         message["Subject"] = "House Lights access request"
                         message.set_content(f"A verified guest requests access. Open the private People page.\nName: {row['name']}\nEmail: {row['email']}\n")
                 # OTP plaintext leaves durable storage before the external attempt.
@@ -109,7 +119,7 @@ class SMTPTransport:
         self.signer=signer
 
     def send(self, message):
-        sender = RegistrationStore._email(str(message["From"]))
+        sender = message["From"].addresses[0].addr_spec
         recipient = RegistrationStore._email(str(message["To"]))
         raw = message_bytes(message,self.signer)
         context = ssl.create_default_context()
@@ -133,7 +143,7 @@ class SendmailTransport:
         self.signer=signer
 
     def send(self, message):
-        sender = RegistrationStore._email(str(message["From"]))
+        sender = message["From"].addresses[0].addr_spec
         recipient = RegistrationStore._email(str(message["To"]))
         subprocess.run([self.executable, "-i", "-f", sender, "--", recipient], input=message_bytes(message,self.signer),
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=True)

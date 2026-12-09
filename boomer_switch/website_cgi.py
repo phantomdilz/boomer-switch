@@ -34,7 +34,7 @@ def create_application(config):
         if not isinstance(owner, dict) or set(owner) != {'command', 'decision_key'} or owner['decision_key'] == config['service_key']:
             raise ValueError("Configure a separate private owner-action capability.")
         notices = OwnerNotifications(store, owner['command'], owner['decision_key'], config['origin']+config['mount']+'/people')
-    mail = WebsiteMail(store, transport, mail_config["sender"], owner_notifications=notices)
+    mail = WebsiteMail(store, transport, mail_config["sender"], owner_notifications=notices, sender_name=mail_config.get("sender_name"), owner_name=mail_config.get("owner_name"))
     rendezvous = HomeRendezvous(store, config["service_key"], idle_poll_seconds=config.get("idle_poll_seconds", 15))
     return WebsiteApplication(store, mail, origin=config["origin"], mount=config["mount"],
                               owner_identity=config["owner_identity"], grant_app=None, rendezvous=rendezvous, owner_actions=notices,
