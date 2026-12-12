@@ -75,7 +75,7 @@ async def sweep(directory):
                     if value['sample'] is not None:first_seen.setdefault(value['light_id'],clock[0])
                     if value['age_ms'] is not None:max_age=max(max_age,value['age_ms'])
                     if changed is not None and value['light_id']==lights[0].light_id and value['state']=='on' and observed is None:observed=clock[0]
-            guests.reverse();next_guest=clock[0]+2
+            guests.reverse();next_guest=clock[0]+1
         if clock[0]>=next_home:
             await home.cycle();next_home=clock[0]+1
         clock[0]+=.1
@@ -83,7 +83,7 @@ async def sweep(directory):
     assert len({row[2] for row in transport.leases})==len(transport.leases), 'A read assignment is never replayed.'
     with store._transaction() as db:
         admissions=[row[0] for row in db.execute('SELECT created FROM home_operations WHERE background=1 ORDER BY created')]
-        assert all(after-before>=2 for before,after in zip(admissions,admissions[1:]))
+        assert all(after-before>=1 for before,after in zip(admissions,admissions[1:]))
     return {'clock':'simulated','seconds':round(clock[0]-started,2),'guests':2,'lights':15,'guest_requests':requests,
             'read_operations':len(transport.leases),'device_update_calls':sum(device.updates for device in devices.values()),
             'first_full_pass_seconds':round(max(first_seen.values())-started,2),'external_change_seconds':round(observed-changed,2),
@@ -130,7 +130,7 @@ async def run(output):
         results['contention']=[]
         for state in ('idle','queued','leased'):
             results['contention'].append(await contention(root/state,state))
-    results['conditions']={'http_ms':50,'device_update_ms':50,'automatic_min_ms':2000,'leased_read_hold_ms':250,'production_claim':False}
+    results['conditions']={'http_ms':50,'device_update_ms':50,'automatic_min_ms':1000,'leased_read_hold_ms':250,'production_claim':False}
     results['home_runner_unchanged_sha256']=hashlib.sha256((ROOT/'boomer_switch/home_runner.py').read_bytes()).hexdigest()
     output.parent.mkdir(parents=True,exist_ok=True);output.write_text(json.dumps(results,indent=2));print(json.dumps(results))
 

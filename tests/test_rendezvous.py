@@ -65,6 +65,24 @@ def test_ordinary_read_command_and_current_permission_checks(house):
     with pytest.raises(AccessDenied): rv.operation(raw,env(),command['operation_id'])
 
 
+def test_a_tap_held_by_a_slow_lamp_reports_until_eight_seconds_and_never_runs_later(house):
+    rv,store,raw,clock = house
+    poll(rv,1)
+    command = queue(rv,raw,'on')
+    clock[0]+=7
+    assignment = poll(rv,2)['operation']
+    assert assignment['operation_id']==command['operation_id']
+    assert rv.machine(env(),'/home/authorize',bound(assignment,2))['allowed']
+    rv.machine(env(),'/home/result',bound(assignment,2)|{'outcome':{'status':'confirmed','state':'on'}})
+    assert rv.operation(raw,env(),command['operation_id'])['state']=='on'
+    clock[0]+=1.5
+    assert rv.operation(raw,env(),command['operation_id'])['status']=='unknown'
+    late = queue(rv,raw,'off')
+    clock[0]+=8
+    assert poll(rv,3)['operation'] is None
+    assert rv.operation(raw,env(),late['operation_id'])['status']=='not_started'
+
+
 def test_isp_rotation_reuses_approval_but_never_old_source_or_generation(house):
     rv,store,raw,clock = house
     initial = poll(rv,1)
@@ -93,6 +111,7 @@ def test_same_egress_freshness_gap_does_not_resurrect_preoutage_tap(house):
     old = queue(rv,raw)
     clock[0]+=7
     with pytest.raises(HomeUnavailable): queue(rv,raw)
+    clock[0]+=rv.GRACE-7
     resumed = poll(rv,2)
     assert resumed['generation']==initial['generation']+1 and resumed['operation'] is None
     with pytest.raises(AccessDenied): rv.operation(raw,env(),old['operation_id'])
@@ -350,7 +369,7 @@ def test_source_mismatch_survives_idle_heartbeats_without_device_authority(house
         assert rv.access(raw, env()) is False
         with pytest.raises((AccessDenied, HomeUnavailable)):
             rv.enqueue(raw, env(), {"operation_id": str(uuid.uuid4()), "action": "on"})
-    clock[0] += rv.idle
+    clock[0] += rv.idle + rv.TTL
     assert rv.access_status(raw, env(CELL)) == "unavailable"
     poll(rv, 5)
     assert rv.access_status(raw, env(CELL)) == "source_mismatch"
@@ -361,4 +380,6 @@ def test_active_home_observation_cannot_claim_mismatch_after_freshness_expires(h
     poll(rv, 1)
     assert rv.access_status(raw, env(CELL)) == "source_mismatch"
     clock[0] += rv.FRESH
+    assert rv.access_status(raw, env(CELL)) == "source_mismatch", "a short gap is still shown as a mismatch"
+    clock[0] += rv.GRACE
     assert rv.access_status(raw, env(CELL)) == "unavailable"

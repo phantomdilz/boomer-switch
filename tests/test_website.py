@@ -620,7 +620,7 @@ def test_approved_refresh_distinguishes_known_mismatch_from_unavailable(hosted, 
     app.rendezvous.machine(env(), "/home/poll", {
         "agent_id": AGENT, "sequence": 1, "request_id": str(uuid.uuid4()), "light": LIGHT})
     if condition == "offline":
-        store.clock = lambda: now + app.rendezvous.idle + app.rendezvous.FRESH
+        store.clock = lambda: now + app.rendezvous.idle + app.rendezvous.GRACE
     source = CELL if condition in ("different_source", "offline") else A
     peer = env(source)
     peer.pop("HTTP_AUTHORIZATION")

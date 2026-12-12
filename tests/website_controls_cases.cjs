@@ -54,9 +54,9 @@ async function fixture(access={status:"approved",home_ready:true,home_status:"re
   const operations=new Map();
   const fetch=async(path,options)=>{
     const body=options.body?JSON.parse(options.body):null;f.requests.push({path,body});
-    if(f.failStatus&&path===f.failPath)return {ok:false,status:f.failStatus,json:async()=>({error:"Synthetic denial"})};
+    if(f.failStatus&&path===f.failPath)return {ok:false,status:f.failStatus,json:async()=>({error:f.failMessage??"Synthetic denial",code:f.failCode})};
     let value;
-    if(path==="api/access") value=f.accessResult();
+    if(path==="api/access"||path==="api/verify"||path==="api/resend") value=f.accessResult();
     else if(path==="api/lights") {
       if(body.background) {
         f.autoPosts.push({body,at:f.now});
@@ -114,6 +114,7 @@ test("a server without automatic-update capability keeps the explicit-read fallb
   for(let i=0;i<15;i++)await f.tick();
   assert.equal(f.posts.length,0,"access polling never fans out device reads");
   assert.equal(f.light("desk").stateLine.textContent,"Not checked");
+  assert.equal(f.light("desk").refresh.hidden,false,"with updates off no lamp is left without a control");
   const hostile=await fixture({status:"approved",home_ready:true,lights:[{light_id:"safe",name:"<img src=x>",room:"<script>"}]});
   assert.equal(hostile.light("safe").card.children[0].textContent,"<img src=x>");
   assert.equal(hostile.light("safe").card.children[0].children.length,0,"labels are text, not HTML");
@@ -122,7 +123,8 @@ test("one explicit tap checks only its target, then dispatches once",async()=>{
   const f=await fixture();await known(f,"desk");
   assert.deepEqual(actions(f),[["read","desk"]]);
   assert.equal(text(f,"desk"),"Off");assert.equal(text(f,"hall"),"Not checked");
-  await f.tick(5);assert.equal(text(f,"desk"),"Off · last seen just now");
+  await f.tick(5);assert.equal(text(f,"desk"),"Off");
+  await f.tick(120);assert.equal(text(f,"desk"),"Off · updating…");
   await f.light("desk").toggle.click();
   assert.deepEqual(actions(f).slice(1),[["read","desk"]],"old state is read first");
   assert.equal(text(f,"desk"),"Turning on…");
@@ -242,12 +244,13 @@ test("automatic updates read serially, show external changes and retain age labe
   assert.equal(f.posts.length,0,"automatic work never submits On or Off");
   for(const item of catalog)assert.equal(f.light(item.light_id).stateLine.textContent,"Off");
   assert.ok(f.autoPosts.every(({body})=>body.action==="read"&&body.background===true));
-  assert.ok(f.autoPosts.every((item,i)=>!i||item.at-f.autoPosts[i-1].at>=2000));
+  assert.ok(f.autoPosts.every((item,i)=>!i||item.at-f.autoPosts[i-1].at>=1000));
+  assert.ok(f.autoPosts.length>=6,"one background read a second, not one every two");
   f.states.desk="on";
   for(let i=0;i<10;i++)await f.tick();
   assert.equal(f.light("desk").stateLine.textContent,"On");
-  f.performReads=false;for(let i=0;i<50;i++)await f.tick();
-  assert.match(text(f,"desk"),/^On · last seen (just now|\d+ min ago)$/,"old reports keep the last actual state, with its age");
+  f.performReads=false;for(let i=0;i<130;i++)await f.tick();
+  assert.equal(text(f,"desk"),"On · updating…","reports 120 s old or older keep the last state, marked as updating");
   assert.equal(f.light("desk").stateLine.dataset.state,"stale");
   f.sample("desk","unavailable","unavailable");await f.tick(2);
   assert.equal(text(f,"desk"),"Didn't respond");
@@ -372,9 +375,31 @@ test("a generation reset keeps a known state as old until a new report arrives",
   const f=await fixture(undefined,true);for(let i=0;i<7;i++)await f.tick();
   assert.equal(text(f,"desk"),"Off");
   f.generation=2;f.reports={};f.good={};f.performReads=false;await f.tick(2);
-  assert.match(text(f,"desk"),/^Off · last seen /);assert.equal(f.light("desk").stateLine.dataset.state,"stale");
+  assert.equal(text(f,"desk"),"Off · updating…");assert.equal(f.light("desk").stateLine.dataset.state,"stale");
   assert.equal(f.light("desk").toggle.hidden,false);
   f.sample("desk","on");await f.tick(2);assert.equal(text(f,"desk"),"On");
+});
+test("a remembered state opens as old with a working switch; an unread lamp waits without a control",async()=>{
+  const f=await fixture(undefined,true);f.performReads=false;
+  f.generation=2;f.good={desk:{state:"on",at:f.now-30000}};await f.tick(2);
+  assert.equal(text(f,"desk"),"On · updating…");assert.equal(f.light("desk").stateLine.dataset.state,"stale");
+  assert.equal(f.light("desk").toggle.hidden,false);assert.equal(f.light("desk").toggle.attributes["aria-checked"],"true");
+  assert.equal(text(f,"hall"),"Checking…");assert.ok(f.light("hall").toggle.hidden);assert.ok(f.light("hall").refresh.hidden);
+  f.sample("hall","unavailable","unavailable");await f.tick(2);
+  assert.equal(text(f,"hall"),"Didn't respond");assert.equal(f.light("hall").refresh.hidden,false,"a real failure offers Check again");
+  await f.light("desk").toggle.click();
+  assert.deepEqual(actions(f),[["off","desk"]],"the tap sends the opposite of the switch, explicitly");
+});
+test("an expired code message stays through access checks until a new code is requested",async()=>{
+  const f=await fixture({status:"verify"});const status=element(f,"#status");
+  assert.equal(status.textContent,"Enter the code from your email.");
+  f.failStatus=403;f.failPath="api/verify";f.failCode="code_expired";f.failMessage="That code has expired. Ask for a new one.";
+  element(f,"#verification").listeners.submit[0]({preventDefault(){}});await f.tick(0);
+  assert.equal(status.textContent,"That code has expired. Ask for a new one.");
+  await f.tick(5);await f.tick(5);
+  assert.equal(status.textContent,"That code has expired. Ask for a new one.","later access checks keep it");
+  element(f,"#resend").listeners.click[0]();await f.tick(0);
+  assert.equal(status.textContent,"Enter the code from your email.");
 });
 test("401 and 403 remove the rows, other access failures keep them",async()=>{
   for(const [status,path,automatic,rows] of [[401,"api/access",false,0],[403,"api/access",false,0],[401,"api/lights",true,0],[403,"api/lights",true,0],[500,"api/access",false,2]]) {

@@ -92,7 +92,7 @@ class Fixture:
                 if self.status!='approved' or self.home!='ready' or set(body)!={'operation_id','action','background','preferred'} or body['action']!='read':
                     route.fulfill(status=403,json={'error':'Access unavailable.'});return
                 self.posts.append(dict(body))
-                if not self.freeze_auto and not any(not op.get('_finished') for op in self.operations.values()) and (not self.auto_reads or self.now()-self.auto_reads[-1]['at']>=2):
+                if not self.freeze_auto and not any(not op.get('_finished') for op in self.operations.values()) and (not self.auto_reads or self.now()-self.auto_reads[-1]['at']>=1):
                     eligible=sorted((light['light_id'] for light in CATALOG if self.now()-self.attempts.get(light['light_id'],float('-inf'))>=10),key=lambda target:(self.attempts.get(target,float('-inf')),target))
                     preferred=[target for target in eligible if target in body['preferred']] if self.phase!=2 else []
                     if eligible:
@@ -157,39 +157,40 @@ def run(output):
                 desk=page.locator('[data-light-id="desk"]');hall=page.locator('[data-light-id="hall"]');window=page.locator('[data-light-id="window"]')
                 expect(desk.locator('[data-role="state"]')).to_have_text('Off',timeout=15000)
                 expect(hall.locator('[data-role="state"]')).to_have_text('Off',timeout=15000)
-                expect(window.locator('[data-role="state"]')).to_have_text('Unavailable',timeout=15000)
+                expect(window.locator('[data-role="state"]')).to_have_text("Didn't respond",timeout=15000)
+                expect(window.locator('.refresh-light')).to_be_visible()
+                expect(window.locator('.light-switch')).to_be_hidden()
                 expect(page.get_by_role('heading',name='Sample study')).to_be_focused()
-                assert fixture.auto_reads and all(after['at']-before['at']>=2 for before,after in zip(fixture.auto_reads,fixture.auto_reads[1:]))
+                assert fixture.auto_reads and all(after['at']-before['at']>=1 for before,after in zip(fixture.auto_reads,fixture.auto_reads[1:]))
                 foreground=lambda:[p for p in fixture.posts if not p.get('background')]
-                desk.locator('[data-action="on"]').click()
+                desk.locator('.light-switch').click()
                 expect(desk.locator('[data-role="state"]')).to_have_text('On',timeout=10000)
                 assert [(p['action'],p['light_id']) for p in foreground()]==[('on','desk')]
-                expect(window.locator('[data-action="on"]')).to_be_disabled()
                 assert hall.get_attribute('data-availability')!='unavailable', 'One failed device must not mark its neighbor unavailable.'
                 fixture.states['hall']='on'
                 expect(hall.locator('[data-role="state"]')).to_have_text('On',timeout=15000)
-                fixture.unknown.add('hall');hall.locator('[data-action="read"]').click()
-                expect(hall.locator('[data-role="state"]')).to_have_text('Unknown',timeout=10000)
-                expect(hall.locator('[data-action="off"]')).to_be_disabled()
-                fixture.unknown.clear();hall.locator('[data-action="read"]').click()
+                fixture.unknown.add('hall')
+                expect(hall.locator('[data-role="state"]')).to_have_text("Didn't respond",timeout=20000)
+                expect(hall.locator('.light-switch')).to_be_hidden()
+                fixture.unknown.clear();hall.locator('.refresh-light').click()
                 expect(hall.locator('[data-role="state"]')).to_have_text('On',timeout=10000)
-                fixture.freeze_auto=True;fixture.age_offset=50
+                fixture.freeze_auto=True;fixture.age_offset=130
                 expect(desk.locator('[data-role="state"]')).to_have_attribute('data-state','stale',timeout=10000)
-                expect(desk.locator('[data-role="state"]')).to_have_text('On')
-                expect(desk.locator('[data-role="detail"]')).to_contain_text('Stale')
-                desk.locator('[data-action="read"]').click()
+                expect(desk.locator('[data-role="state"]')).to_have_text('On · updating…')
+                expect(desk.locator('.light-switch')).to_be_enabled()
+                fixture.freeze_auto=False
                 expect(desk.locator('[data-role="state"]')).to_have_attribute('data-state','on',timeout=10000)
                 geometry(page);page.screenshot(path=str(output/f'multi-{width}.png'),full_page=True)
                 page.evaluate("document.documentElement.style.fontSize='200%'")
                 geometry(page);page.screenshot(path=str(output/f'multi-large-text-{width}.png'),full_page=True)
                 page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'))")
-                expect(page.locator('#controls')).to_be_hidden();page.wait_for_timeout(300)
+                expect(page.locator('#controls')).to_be_visible();expect(desk.locator('.light-switch')).to_be_disabled();page.wait_for_timeout(300)
                 before=len(fixture.auto_reads);page.wait_for_timeout(2500);assert len(fixture.auto_reads)==before
                 page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'))")
                 expect(page.locator('#controls')).to_be_visible(timeout=10000)
                 # The pending UI request is cleared when source access disappears.
-                fixture.hold=True;desk.locator('[data-action="on"]').click()
-                expect(desk.locator('[data-role="state"]')).to_have_text('Checking')
+                fixture.hold=True;desk.locator('.light-switch').click()
+                expect(desk.locator('[data-role="state"]')).to_have_text('Turning off…')
                 before=len(foreground());fixture.home='source_mismatch'
                 expect(page.locator('#controls')).to_be_hidden(timeout=10000)
                 expect(page.locator('#connection')).to_have_attribute('role','alert')
@@ -201,9 +202,9 @@ def run(output):
                 # The legacy singleton response is intentionally still accepted.
                 fixture.status='approved';fixture.home='ready';fixture.legacy=True;fixture.offline.clear();fixture.unknown.clear()
                 page.reload();expect(page.locator('[data-light-id]')).to_have_count(1,timeout=10000)
-                before=len(fixture.posts);page.locator('#refresh-light').click()
+                before=len(fixture.posts);page.locator('.refresh-light').click()
                 expect(page.locator('#light-state')).to_have_text('On',timeout=10000)
-                page.locator('#light-off').click();expect(page.locator('#light-state')).to_have_text('Off',timeout=10000)
+                page.locator('.light-switch').click();expect(page.locator('#light-state')).to_have_text('Off',timeout=10000)
                 assert all('light_id' not in p for p in fixture.posts[before:])
                 geometry(page);assert not errors, errors
                 checks.append({'width':width,'grouped_lights':3,'independent_failure':True,'explicit_targeting':True,

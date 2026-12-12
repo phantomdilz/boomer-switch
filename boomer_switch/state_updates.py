@@ -5,10 +5,11 @@ import math
 
 
 class StateUpdates:
-    INTERVAL = 2
+    INTERVAL = 1
     TARGET_INTERVAL = 10
+    FAILED_INTERVAL = 60
     FRESH = 45
-    CLIENT_INTERVAL_MS = 2000
+    CLIENT_INTERVAL_MS = 1000
     CONFIRMED_SQL = "outcome IN ('{\"state\": \"off\", \"status\": \"confirmed\"}','{\"state\": \"on\", \"status\": \"confirmed\"}')"
 
     @staticmethod
@@ -20,6 +21,7 @@ class StateUpdates:
         db.execute('CREATE INDEX IF NOT EXISTS home_reports ON home_operations(generation,light_id,created DESC,id DESC) WHERE invalidated=0 AND outcome IS NOT NULL')
         db.execute('CREATE INDEX IF NOT EXISTS home_unconfirmed ON home_operations(generation,light_id,created DESC,id DESC) WHERE invalidated=0 AND outcome IS NULL')
         db.execute('CREATE INDEX IF NOT EXISTS home_confirmations ON home_operations(generation,light_id,created DESC,id DESC) WHERE invalidated=0 AND '+StateUpdates.CONFIRMED_SQL)
+        db.execute('CREATE TABLE IF NOT EXISTS home_last_state (light_id TEXT PRIMARY KEY, state TEXT NOT NULL, seen REAL NOT NULL)')
         db.execute("INSERT OR IGNORE INTO settings VALUES ('automatic_phase','0')")
 
     @classmethod
@@ -51,7 +53,10 @@ class StateUpdates:
                 confirmed.setdefault(target, (row, outcome))
 
         def age(row):
-            value = now-row['created']
+            return stamp(row['created'])
+
+        def stamp(created):
+            value = now-created
             return math.ceil(value*1000) if math.isfinite(value) and value >= 0 else None
 
         result = []
@@ -62,6 +67,8 @@ class StateUpdates:
             if target in confirmed:
                 row, outcome = confirmed[target]
                 item['last_confirmed'] = {'state': outcome['state'], 'age_ms': age(row)}
+            elif (kept := db.execute('SELECT state,seen FROM home_last_state WHERE light_id=?', (target,)).fetchone()):
+                item['last_confirmed'] = {'state': kept['state'], 'age_ms': stamp(kept['seen'])}   # display only
             if target in latest:
                 row, outcome = latest[target]
                 elapsed = age(row)
@@ -83,17 +90,21 @@ class StateUpdates:
         attempts = {row['light_id']: row['attempt'] for row in db.execute(
             "SELECT light_id,MAX(created) AS attempt FROM (SELECT light_id,created FROM home_operations WHERE generation=? AND created>=? UNION ALL SELECT light_id,created FROM home_operations WHERE generation=? AND action='read' AND created<?) WHERE light_id IS NOT NULL GROUP BY light_id",
             (current['generation'],now-60,current['generation'],now-60))}
+        failed = {item['light_id'] for item in cls.snapshots(db, current, catalog, now) if item['availability'] in ('unknown', 'unavailable')}
         eligible = [item['light_id'] for item in catalog
-                    if item['light_id'] not in attempts or now-attempts[item['light_id']] >= cls.TARGET_INTERVAL]
+                    if item['light_id'] not in attempts
+                    or now-attempts[item['light_id']] >= (cls.FAILED_INTERVAL if item['light_id'] in failed else cls.TARGET_INTERVAL)]
         if not eligible:
             return None
         eligible.sort(key=lambda target: (attempts.get(target, float('-inf')), target))
         phase = int(db.execute("SELECT value FROM settings WHERE key='automatic_phase'").fetchone()[0])
         if phase not in (0, 1, 2):
             raise ValueError('Automatic read scheduling is unavailable.')
+        # Lamps not yet read come first, so on-screen re-reads cannot hold back the rest.
+        pool = [target for target in eligible if target not in attempts] or eligible
         # Every third admission serves the oldest target across the full catalog.
-        candidates = [target for target in eligible if target in preferred] if phase != 2 else []
-        chosen = (candidates or eligible)[0]
+        candidates = [target for target in pool if target in preferred] if phase != 2 else []
+        chosen = (candidates or pool)[0]
         db.execute("UPDATE settings SET value=? WHERE key='automatic_phase'", (str((phase+1) % 3),))
         return chosen
 

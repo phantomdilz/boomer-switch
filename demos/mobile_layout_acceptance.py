@@ -110,9 +110,10 @@ def run(output):
                             if state["home"] == "ready":
                                 body["light"] = LIGHT
                         if "/operations/" in path:
-                            body = {"status": "confirmed", "state": "off"}
+                            body = {"operation_id": name, "status": "confirmed", "state": "off"}
                         if path.endswith("/lights"):
-                            body = {"lights": [{**LIGHT, "state": "off"}]}
+                            body = ({"operation_id": request.request.post_data_json["operation_id"], "status": "queued"} if request.request.method == "POST"
+                                    else {"lights": [{**LIGHT, "state": "off"}]})
                         request.fulfill(json=body)
                     else:
                         request.fulfill(status=404)
@@ -147,24 +148,28 @@ def run(output):
                 expect(alert).to_contain_text("home connection is unavailable", timeout=6000)
                 expect(alert).to_have_attribute("role", "status")
                 state["home"] = "ready"
-                expect(page.locator("#light-on")).to_be_enabled(timeout=10000)
+                # A singleton without automatic updates starts as "Not checked" with only "Check again".
+                expect(page.locator(".refresh-light")).to_be_enabled(timeout=10000)
                 expect(alert).not_to_contain_text("Error:")
                 expect(alert).not_to_contain_text("Wi-Fi")
-                page.locator("#refresh-light").click()
-                expect(page.locator("#light-on")).to_be_disabled()
+                page.locator(".refresh-light").click()
+                expect(page.locator(".refresh-light")).to_be_disabled()
                 geometry(page)
                 page.screenshot(path=str(output / f"guest-controls-disabled-{width}.png"), full_page=True)
-                expect(page.locator("#light-on")).to_be_enabled(timeout=10000)
+                expect(page.locator(".light-switch")).to_be_enabled(timeout=10000)
                 geometry(page)
                 page.screenshot(path=str(output / f"guest-controls-{width}.png"), full_page=True)
                 page.evaluate("document.documentElement.style.fontSize = '200%'")
                 geometry(page)
                 page.screenshot(path=str(output / f"guest-controls-large-text-{width}.png"), full_page=True)
-                page.locator("#refresh-light").click()
-                expect(page.locator("#light-on")).to_be_disabled()
+                page.reload()
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                expect(page.locator(".refresh-light")).to_be_enabled(timeout=10000)
+                page.locator(".refresh-light").click()
+                expect(page.locator(".refresh-light")).to_be_disabled()
                 geometry(page)
                 page.screenshot(path=str(output / f"guest-controls-large-text-disabled-{width}.png"), full_page=True)
-                expect(page.locator("#light-on")).to_be_enabled(timeout=10000)
+                expect(page.locator(".light-switch")).to_be_enabled(timeout=10000)
                 page.evaluate("document.documentElement.style.fontSize = ''")
                 state["status"] = "pending"
                 page.reload()
