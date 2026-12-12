@@ -345,6 +345,14 @@ test("two quick taps on different lamps send both commands, in tap order",async(
   await f.tick();assert.deepEqual(actions(f).slice(4),[["read","hall"]]);
   await f.tick();assert.equal(text(f,"desk"),"On");assert.equal(text(f,"window"),"On");assert.equal(text(f,"hall"),"Off");assert.equal(f.eval("queue.length"),0);
 });
+test("a last lookup that runs out of time keeps the other lamp's queued tap",async()=>{
+  const f=await fixture({status:"approved",home_ready:true,lights:catalog,direct_commands:true});
+  await known(f,"desk");await known(f,"window");
+  f.result=async op=>{if(op.light_id!=="desk")return null;f.now+=9000;throw Error("Synthetic lookup timeout");};
+  await f.light("desk").toggle.click();await f.light("window").toggle.click();
+  await f.tick();assert.equal(text(f,"desk"),"Didn't respond");
+  assert.deepEqual(actions(f).slice(2),[["on","desk"],["on","window"]]);
+});
 test("queued taps are dropped on disconnect and on page hidden",async()=>{
   for(const how of ["disconnect","hidden"]) {
     const f=await fixture({status:"approved",home_ready:true,lights:catalog,direct_commands:true});const good=f.access;

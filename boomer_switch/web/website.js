@@ -276,7 +276,7 @@ details.addEventListener("submit", event => {event.preventDefault(); submit("api
 verification.addEventListener("submit", event => {event.preventDefault(); submit("api/verify", {code: document.querySelector("#code").value});});
 document.querySelector("#resend").addEventListener("click", () => submit("api/resend", {}));
 function finishUnavailable(light, state) {
-  operation = null; light.state = state; light.confirmedAt = null; light.needsRefresh = true; light.kept = false;
+  version += 1; operation = null; light.state = state; light.confirmedAt = null; light.needsRefresh = true; light.kept = false;
   if (state === "unknown") {light.uncertain = true; light.recoveryBarrier = null;}
   syncControls(); drain();
 }
@@ -331,7 +331,7 @@ async function checkOperation() {
     finishUnavailable(light, "unknown"); return;
   }
   try {
-    const result = await request("api/operations/" + current.id, undefined, Math.max(1, Math.min(3000, current.until - Date.now())));
+    const result = await request("api/operations/" + current.id, undefined, 3000);
     if (operation !== current || !light) return;
     if (current.version !== version) {
       finishUnavailable(light, "unknown"); return;
@@ -343,7 +343,7 @@ async function checkOperation() {
     if (result.light_id !== current.lightId && !(legacyCatalog && lights.size === 1 && result.light_id === undefined)) throw Error("Result target is unavailable.");
     if (result.status === "confirmed" && ["on", "off"].includes(result.state)
       && (result.availability === "online" || result.availability === undefined && legacyCatalog && lights.size === 1)) {
-      operation = null; light.state = result.state; light.confirmedAt = Date.now(); light.needsRefresh = false; light.kept = false;
+      version += 1; operation = null; light.state = result.state; light.confirmedAt = Date.now(); light.needsRefresh = false; light.kept = false;
       light.uncertain = false; light.recoveryBarrier = null;
       syncControls();
       if (current.followUp) await startOperation(current.followUp, current.lightId);
@@ -353,7 +353,9 @@ async function checkOperation() {
       finishUnavailable(light, unavailable ? "unavailable" : "unknown");
     }
   } catch (error) {
-    if (operation === current) operationError(error, light);
+    if (operation !== current) return;
+    // A lookup that runs past the deadline means this lamp did not respond, not that the connection is lost.
+    if (Date.now() >= current.until) finishUnavailable(light, "unknown"); else operationError(error, light);
   }
 }
 async function refresh() {
