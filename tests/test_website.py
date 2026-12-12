@@ -211,6 +211,12 @@ def test_session_signed_in_with_24_hour_expiry_is_upgraded_at_next_visit(hosted)
     assert visit(app, cookie)[0] == 'approved'
 
 
+def test_guest_cookie_is_lax_and_owner_cookie_is_strict(hosted):
+    app, _, _ = hosted
+    assert 'SameSite=Lax' in visit(app, '')[1]
+    assert 'SameSite=Strict' in app._cookie('bs_owner', 'value')
+
+
 def test_real_flow_sends_guest_and_owner_via_transport_without_production_mailbox(hosted):
     app, store, transport = hosted
     cookie, _ = verify(hosted)
@@ -334,7 +340,7 @@ def test_single_mailbox_validation_rejects_header_recipient_expansion(hosted, em
         WebsiteMail(app.store, transport, 'sender@example.invalid', email)
 
 
-def test_cross_site_guest_bootstrap_does_not_replace_approved_strict_cookie(hosted):
+def test_cross_site_guest_bootstrap_does_not_replace_approved_cookie(hosted):
     app, store, _ = hosted
     cookie, _ = verify(hosted)
     store.operator('approve', 'guest@example.invalid')

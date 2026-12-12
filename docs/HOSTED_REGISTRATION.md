@@ -269,7 +269,7 @@ The invitation fragment stays in the browser and never enters a new card's HTTP 
 The generator also accepts a verified legacy `/invite/OPAQUE_TOKEN` record and normalizes its QR to the fragment form.
 Legacy printed full links and valid short aliases still redirect to the same guest page.
 They do not create sessions, send codes, or replace cookies during a preview GET.
-The page first restores its Strict cookie through a same-origin access check, then accepts the invitation through a protected POST.
+The page first checks its guest cookie through a same-origin access check, then accepts the invitation through a protected POST.
 It retains a pending invitation until the server acknowledges it and never retries mail actions automatically.
 The clean guest bookmark contains no invitation. Responses use `Referrer-Policy: no-referrer`.
 Keep request bodies out of logs and redact legacy invitation paths at the host until old cards are retired.
