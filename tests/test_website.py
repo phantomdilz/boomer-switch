@@ -139,6 +139,84 @@ def verify(hosted):
     return cookie, csrf
 
 
+HOUR = 3600
+
+
+def signed_in(hosted):
+    app, store, _ = hosted
+    cookie, _ = verify(hosted)
+    store.operator('approve', 'guest@example.invalid')
+    now = [store.clock()]
+    store.clock = lambda: now[0]
+    return app, store, cookie, now
+
+
+def visit(app, cookie):
+    status, headers, payload = invoke(app, '/api/access', cookie=cookie)
+    return json.loads(payload)['status'], headers.get('Set-Cookie', '')
+
+
+def test_verified_session_lasts_72_hours_from_last_visit(hosted):
+    app, store, cookie, now = signed_in(hosted)
+    for _ in range(7):
+        now[0] += 24 * HOUR
+        assert visit(app, cookie)[0] == 'approved'
+    now[0] += 71 * HOUR
+    assert visit(app, cookie)[0] == 'approved'
+    now[0] += 73 * HOUR
+    assert visit(app, cookie)[0] == 'anonymous'
+
+
+def test_renewal_sends_cookie_with_new_lifetime_at_most_hourly(hosted):
+    app, store, cookie, now = signed_in(hosted)
+    now[0] += 2 * HOUR
+    assert 'Max-Age=259200' in visit(app, cookie)[1]
+    now[0] += HOUR // 2
+    assert visit(app, cookie) == ('approved', '')
+
+
+def test_verify_response_sends_72_hour_cookie(hosted):
+    app, store, transport = hosted
+    cookie, csrf = guest(hosted)
+    invoke(app, '/api/register', 'POST', {'name': 'Guest', 'email': 'guest@example.invalid'}, cookie, csrf)
+    import re
+    code = re.search(r'\b[0-9]{6}\b', transport.messages[-1].get_content()).group()
+    _, headers, _ = invoke(app, '/api/verify', 'POST', {'code': code}, cookie, csrf)
+    assert 'Max-Age=259200' in headers['Set-Cookie']
+
+
+def test_removed_guest_is_signed_out_at_once(hosted):
+    app, store, cookie, now = signed_in(hosted)
+    store.operator('revoke', 'guest@example.invalid')
+    assert visit(app, cookie)[0] == 'anonymous'
+
+
+def test_unverified_session_keeps_24_hours_and_is_not_extended(hosted):
+    app, store, _ = hosted
+    cookie, _ = guest(hosted)
+    now = [store.clock()]
+    store.clock = lambda: now[0]
+    now[0] += 23 * HOUR
+    assert visit(app, cookie) == ('invited', '')
+    now[0] += 2 * HOUR
+    assert visit(app, cookie)[0] == 'anonymous'
+
+
+def test_session_signed_in_with_24_hour_expiry_is_upgraded_at_next_visit(hosted):
+    app, store, cookie, now = signed_in(hosted)
+    with store._transaction() as db:
+        db.execute('UPDATE sessions SET expires=? WHERE verified=1', (now[0] + 20 * HOUR,))
+    assert 'Max-Age=259200' in visit(app, cookie)[1]
+    now[0] += 60 * HOUR
+    assert visit(app, cookie)[0] == 'approved'
+
+
+def test_guest_cookie_is_lax_and_owner_cookie_is_strict(hosted):
+    app, _, _ = hosted
+    assert 'SameSite=Lax' in visit(app, '')[1]
+    assert 'SameSite=Strict' in app._cookie('bs_owner', 'value')
+
+
 def test_real_flow_sends_guest_and_owner_via_transport_without_production_mailbox(hosted):
     app, store, transport = hosted
     cookie, _ = verify(hosted)
@@ -262,7 +340,7 @@ def test_single_mailbox_validation_rejects_header_recipient_expansion(hosted, em
         WebsiteMail(app.store, transport, 'sender@example.invalid', email)
 
 
-def test_cross_site_guest_bootstrap_does_not_replace_approved_strict_cookie(hosted):
+def test_cross_site_guest_bootstrap_does_not_replace_approved_cookie(hosted):
     app, store, _ = hosted
     cookie, _ = verify(hosted)
     store.operator('approve', 'guest@example.invalid')

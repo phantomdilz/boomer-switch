@@ -66,7 +66,8 @@ class WebsiteApplication:
         environ["boomer.resolve_owner"] = resolve
 
     def _cookie(self, name, raw, seconds=86400):
-        return f"{name}={raw}; Secure; HttpOnly; SameSite=Strict; Path={self.mount}; Max-Age={seconds}"
+        same_site = "Strict" if name == "bs_owner" else "Lax"
+        return f"{name}={raw}; Secure; HttpOnly; SameSite={same_site}; Path={self.mount}; Max-Age={seconds}"
 
     @staticmethod
     def _session(environ):
@@ -171,12 +172,12 @@ class WebsiteApplication:
                 status, payload = "303 See Other", {}
                 headers.append(("Location", self.mount + "/guest#" + urlencode({"invitation": token})))
             elif method == "GET" and path.startswith("/invite/"):
-                # Finish the invitation after a same-origin API call restores Strict cookies.
+                # Finish the invitation after a same-origin API call checks the guest cookie.
                 token = path[8:]
                 status, payload = "303 See Other", {}
                 headers.append(("Location", self.mount + "/guest#" + urlencode({"invitation": token})))
             elif method == "GET" and path in ("/", "/guest"):
-                # A cross-site navigation can suppress a Strict cookie.
+                # A cross-site navigation may arrive without the cookie.
                 # Bootstrap only after the page makes its same-origin API call.
                 content_type = "text/html; charset=utf-8"
                 payload = files("boomer_switch").joinpath("web", "website.html").read_bytes()
@@ -187,6 +188,8 @@ class WebsiteApplication:
                 raw, issued = self._bootstrap(raw)
                 if issued:
                     headers.append(("Set-Cookie", self._cookie("bs_session", raw)))
+                elif self.store.renew(raw):
+                    headers.append(("Set-Cookie", self._cookie("bs_session", raw, self.store.VERIFIED_SECONDS)))
                 payload = self._access(raw, environ)
             elif method == "POST" and path == "/api/lights" and self.rendezvous is not None:
                 body = self._body(environ, raw)
@@ -224,6 +227,7 @@ class WebsiteApplication:
                     self.store.resend(raw)
                 elif path == "/api/verify" and set(body) == {"code"}:
                     self.store.verify(raw, body["code"])
+                    headers.append(("Set-Cookie", self._cookie("bs_session", raw, self.store.VERIFIED_SECONDS)))
                 else:
                     raise ValueError
                 self.mail.deliver()

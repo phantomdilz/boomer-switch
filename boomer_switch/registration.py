@@ -44,6 +44,8 @@ class RegistrationStore:
     MAX_ATTEMPTS = 5
     MAX_TOTAL_SENDS = 20
     SESSION_SECONDS = 86400
+    VERIFIED_SECONDS = 259200
+    RENEW_SECONDS = 3600
 
     def __init__(self, directory: Path, *, clock=time.time, mode="demo"):
         if mode not in ("demo", "production"):
@@ -311,8 +313,17 @@ class RegistrationStore:
                 # Send an unconfirmed notice again; a duplicate is possible if the earlier send arrived.
                 db.execute("DELETE FROM mail_delivery WHERE state='unknown' AND id=(SELECT id FROM mailbox "
                            "WHERE kind='owner_notice' AND email=? AND reference=?)", (guest["email"], str(guest["revision"])))
-            db.execute("UPDATE sessions SET email=?,verified=1,invitation=NULL WHERE id=?", (challenge["email"], session["id"]))
+            db.execute("UPDATE sessions SET email=?,verified=1,invitation=NULL,expires=? WHERE id=?",
+                       (challenge["email"], self.clock() + self.VERIFIED_SECONDS, session["id"]))
             db.execute("DELETE FROM challenges WHERE session=?", (session["id"],))
+
+    def renew(self, raw):
+        """Extend a verified session to the full lifetime, at most once per RENEW_SECONDS."""
+        now = self.clock()
+        with self._transaction() as db:
+            return db.execute("UPDATE sessions SET expires=? WHERE id=? AND verified=1 AND expires>? AND expires<?",
+                              (now + self.VERIFIED_SECONDS, _digest(raw or ""), now,
+                               now + self.VERIFIED_SECONDS - self.RENEW_SECONDS)).rowcount == 1
 
     def operator(self, action, email, *, expires=None):
         self._expiration(expires)
