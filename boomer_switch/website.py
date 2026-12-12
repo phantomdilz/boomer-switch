@@ -187,6 +187,8 @@ class WebsiteApplication:
                 raw, issued = self._bootstrap(raw)
                 if issued:
                     headers.append(("Set-Cookie", self._cookie("bs_session", raw)))
+                elif self.store.renew(raw):
+                    headers.append(("Set-Cookie", self._cookie("bs_session", raw, self.store.VERIFIED_SECONDS)))
                 payload = self._access(raw, environ)
             elif method == "POST" and path == "/api/lights" and self.rendezvous is not None:
                 body = self._body(environ, raw)
@@ -224,6 +226,7 @@ class WebsiteApplication:
                     self.store.resend(raw)
                 elif path == "/api/verify" and set(body) == {"code"}:
                     self.store.verify(raw, body["code"])
+                    headers.append(("Set-Cookie", self._cookie("bs_session", raw, self.store.VERIFIED_SECONDS)))
                 else:
                     raise ValueError
                 self.mail.deliver()
