@@ -8,6 +8,8 @@ No notification or email starts from an invitation preview GET.
 
 The website claims each notice in its existing delivery ledger before the provider attempt.
 Transport loss remains `unknown`; the application never retries that send automatically.
+A still-pending guest who verifies a new code gets an `unknown` notice sent once more with the same links; a duplicate is possible.
+A failed helper run adds one line (time, reason, exit code) to `owner-notice-failures.log` in the private state folder.
 Guest inbox proof still completes when an owner notification fails.
 The request stays visible in People. A definite pre-send pause remains recoverable.
 Existing sent, unknown, or manual notices do not replay on deployment.

@@ -11,7 +11,7 @@ from threading import Thread
 
 import pytest
 
-from boomer_switch.registration import AccessDenied, RegistrationStore
+from boomer_switch.registration import AccessDenied, CodeExpired, RegistrationStore
 from boomer_switch.registration_demo import RegistrationDemoServer
 
 
@@ -367,5 +367,5 @@ def test_verification_code_has_exact_ten_minute_lifetime(tmp_path, elapsed, acce
         store.verify(browser, current)
         assert store.status(browser) == "pending"
     else:
-        with pytest.raises(AccessDenied, match="Request a new verification code"):
+        with pytest.raises(CodeExpired, match="Your code has expired"):
             store.verify(browser, current)

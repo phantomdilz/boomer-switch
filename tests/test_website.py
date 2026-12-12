@@ -298,6 +298,22 @@ def test_expired_code_is_discarded_without_external_send(hosted):
         assert db.execute('SELECT code FROM mailbox').fetchone()[0] is None
 
 
+def test_expired_code_reports_code_expired_but_missing_challenge_does_not(hosted):
+    app, store, transport = hosted
+    cookie, csrf = guest(hosted)
+    assert invoke(app, '/api/register', 'POST', {'name':'Guest','email':'guest@example.invalid'}, cookie, csrf)[0] == 200
+    status, _, payload = invoke(app, '/api/verify', 'POST', {'code':'000000'}, cookie, csrf)
+    assert status == 403 and 'code' not in json.loads(payload)
+    now = store.clock()
+    store.clock = lambda: now + 601
+    status, _, payload = invoke(app, '/api/verify', 'POST', {'code':'000000'}, cookie, csrf)
+    assert status == 403 and json.loads(payload)['code'] == 'code_expired'
+    store.clock = lambda: now
+    cookie, csrf = guest(hosted)
+    status, _, payload = invoke(app, '/api/verify', 'POST', {'code':'000000'}, cookie, csrf)
+    assert status == 403 and 'code' not in json.loads(payload)
+
+
 def test_anonymous_bootstrap_reuses_prunes_and_bounds_public_state(hosted):
     app, store, _ = hosted
     _, headers, _ = invoke(app, '/api/access')

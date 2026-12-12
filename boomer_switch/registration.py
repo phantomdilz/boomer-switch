@@ -18,6 +18,10 @@ class InvalidInvitation(AccessDenied):
     """The invitation is absent, malformed, or retired."""
 
 
+class CodeExpired(AccessDenied):
+    """The verification code outlived its lifetime."""
+
+
 class StalePerson(ValueError):
     """The owner action does not match the current person record."""
 
@@ -69,6 +73,7 @@ class RegistrationStore:
                     UNIQUE(kind, email, reference));
                 CREATE TABLE IF NOT EXISTS budget (
                     id INTEGER PRIMARY KEY CHECK(id=1), started REAL NOT NULL, sends INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS mail_delivery (id INTEGER PRIMARY KEY, state TEXT NOT NULL);
             """)
             db.execute("BEGIN IMMEDIATE")
             marker = db.execute("SELECT value FROM settings WHERE key='store_mode'").fetchone()
@@ -268,8 +273,10 @@ class RegistrationStore:
         with self._transaction() as db:
             session = self._session(db, raw)
             challenge = db.execute("SELECT * FROM challenges WHERE session=?", (session["id"],)).fetchone()
-            if challenge is None or challenge["expires"] <= self.clock():
+            if challenge is None:
                 raise AccessDenied("Request a new verification code.")
+            if challenge["expires"] <= self.clock():
+                raise CodeExpired("Your code has expired. Request a new code.")
             if challenge["invitation"] is not None and challenge["invitation"] != self._setting(db, "invitation"):
                 raise AccessDenied("Use a current invitation before registration.")
             if challenge["invitation"] is None:
@@ -301,6 +308,9 @@ class RegistrationStore:
             if guest["status"] == "pending":
                 db.execute("INSERT OR IGNORE INTO mailbox(kind,email,name,reference,created_at) VALUES ('owner_notice',?,?,?,?)",
                            (guest["email"], guest["name"], str(guest["revision"]), self.clock()))
+                # Send an unconfirmed notice again; a duplicate is possible if the earlier send arrived.
+                db.execute("DELETE FROM mail_delivery WHERE state='unknown' AND id=(SELECT id FROM mailbox "
+                           "WHERE kind='owner_notice' AND email=? AND reference=?)", (guest["email"], str(guest["revision"])))
             db.execute("UPDATE sessions SET email=?,verified=1,invitation=NULL WHERE id=?", (challenge["email"], session["id"]))
             db.execute("DELETE FROM challenges WHERE session=?", (session["id"],))
 
