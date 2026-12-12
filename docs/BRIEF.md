@@ -5,7 +5,7 @@ A mobile-friendly web page lets invited guests turn household lights on and off 
 Guests must use the home's current internet egress and a verified, approved website session.
 They can use a bookmark on return visits without a vendor app, VPN client, shared credentials, or a physical switch.
 
-The guest page groups lights by room with names a visitor recognizes. Each light has large On and Off controls. The page shows the state reported by the device and displays **Unavailable** when it cannot confirm that state.
+The guest page groups lights by room with names a visitor recognizes. Each light has one large switch button. The page shows the state reported by the device and displays **Didn't respond** when a light does not answer.
 While an approved guest uses the home connection and keeps the page visible, states update automatically through one shared read queue.
 The last confirmed On or Off stays visible, marked "updating…" until it is confirmed again or once it is 2 minutes old.
 A full pass can take a minute or more. A tap or explicit refresh takes priority over an unleased automatic read.
