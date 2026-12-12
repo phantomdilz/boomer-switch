@@ -356,6 +356,14 @@ test("a last lookup that runs out of time keeps the other lamp's queued tap",asy
   await f.tick();assert.equal(text(f,"desk"),"Didn't respond");
   assert.deepEqual(actions(f).slice(2),[["on","desk"],["on","window"]]);
 });
+test("a tap the server refuses with 503 leaves the lamp as it was and is not resent",async()=>{
+  const f=await fixture({status:"approved",home_ready:true,lights:catalog,direct_commands:true});
+  await known(f,"desk");const before=f.requests.filter(r=>r.path==="api/lights").length;
+  f.failStatus=503;f.failPath="api/lights";await f.light("desk").toggle.click();
+  assert.equal(text(f,"desk"),"Off");assert.equal(f.light("desk").toggle.hidden,false);assert.equal(f.light("desk").toggle.disabled,false);
+  for(let i=0;i<3;i++)await f.tick();
+  assert.equal(f.requests.filter(r=>r.path==="api/lights").length,before+1);
+});
 test("queued taps are dropped on disconnect and on page hidden",async()=>{
   for(const how of ["disconnect","hidden"]) {
     const f=await fixture({status:"approved",home_ready:true,lights:catalog,direct_commands:true});const good=f.access;

@@ -328,7 +328,10 @@ async function startOperation(action, lightId, followUp = null) {
     if (operation !== current) return;
     if (accepted.operation_id !== id) throw Error("Result identity is unavailable.");
   } catch (error) {
-    if (operation === current) operationError(error, light);
+    if (operation !== current) return;
+    // 503 on sending: the server stored nothing, so the lamp keeps its state and nothing is resent.
+    if (error.status === 503) { queue.length = 0; operation = null; }
+    else operationError(error, light);
   } finally { busy = false; syncControls(); }
 }
 async function checkOperation() {

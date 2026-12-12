@@ -49,26 +49,26 @@ A confirmed read reconciles uncertain commands only for that physical lamp.
 An uncertain lamp A does not block lamp B after the accepted receipt reaches the website.
 One operation runs at a time. A transport failure retains the accepted result for receipt recovery before another assignment.
 Approved, on-home, visible pages request automatic state updates through the existing `POST /api/lights` route.
-The server admits at most one automatic read every two seconds across all guests, and at most one read per target every ten seconds.
+The server admits at most one automatic read every second across all guests, and at most one read per target every ten seconds (every sixty after a failed read).
 It coalesces concurrent callers instead of adding a scan per phone. Every third admission serves the oldest target across the complete catalog; other admissions can prefer visible lights.
 Each read still needs the current verified session, permission, fresh home source, target binding, and normal machine authorization.
 These reports never authorize a command. The home runner and its final dispatch guard are unchanged.
 A foreground tap or explicit refresh cancels only an unleased automatic read. It can wait behind one leased read, not a complete scan.
 The original eight-second operation expiry still applies. A stalled read can make a waiting tap expire; the application never extends or replays that tap.
 
-Each visible guest sends at most 30 automatic requests per minute while healthy; those requests replace ordinary access polling.
+Each visible guest sends at most about 60 automatic requests per minute while healthy; those requests replace ordinary access polling.
 Failures back off up to 30 seconds. Hidden pages and lost access stop new automatic requests; an already accepted read can finish.
-The device budget is 30 automatic **read operations** per minute globally. The unchanged runner can make two device update calls per read operation.
+The device budget is 60 automatic **read operations** per minute globally. The unchanged runner can make two device update calls per read operation.
 State reports come from the canonical operation receipts. Indexed queries retain the newest command truth as well as read truth.
 At most two old read rows per current light remain for its latest attempt and confirmation. Old session/source fields are cleared, and superseded read rows are pruned.
 An uncertain local dispatch cannot be cleared by an older cached report, including when the enqueue acknowledgement was lost.
 It needs a newer confirmed observation or an explicit confirmed refresh. Source and permission failures still clear private labels and controls.
 
-The UI keeps the last confirmed On or Off with its age and marks reports older than 45 seconds stale.
+The UI shows the last confirmed On or Off with "updating…" until it is confirmed again, or once it is 2 minutes old. The server keeps that last state per lamp for display only.
 An unavailable or unknown result remains distinct from a stale report and never becomes a confirmed Off.
 A slow or unreachable device can stretch a full pass. Visible-room hints do not starve the rest of the catalog.
 `python demos/automatic_updates_probe.py` measures a simulated sweep and makes no network or device calls.
-`demos/multi_light_acceptance.py` checks automatic changes, stale age labels, hidden tabs, room focus, and the older explicit-read fallback.
+`demos/multi_light_acceptance.py` checks automatic changes, "updating" labels, hidden tabs, room focus, and the older explicit-read fallback.
 
 A guest's explicit refresh or command still supplies the exact target ID.
 The website permits a direct On or Off request for a selected light without a separate cached read.
@@ -97,7 +97,7 @@ Validate the actual hosting topology before any live command.
 An ISP address change needs no manual IP update.
 The next authenticated poll adopts the new source and advances the server generation.
 Old assignments cannot regain authority, including after an A-to-B-to-A address change.
-If the home connection goes stale, its old generation cannot authorize queued work.
+Authorizing and accepting a command need a check-in under 6 seconds old. A gap of 14 seconds or more starts a new generation; a command queued before a shorter gap can still run within its 8-second lifetime.
 
 ## Fixed machine API
 
