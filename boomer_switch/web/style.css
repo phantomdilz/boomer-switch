@@ -78,7 +78,6 @@ form p { margin: 0; }
 .person { margin-bottom: 1rem; }
 .person label input { display: block; margin-top: .5rem; }
 .people-page input[type="date"] { padding-inline: .15rem; font-weight: 400; }
-#refresh-light, .refresh-light { width: 100%; margin-top: .75rem; padding-inline: .5rem; }
 #connection[data-level="error"] {
   color: #a11b1b;
   background: #fff0f0;
@@ -131,7 +130,31 @@ section.room {
   background: transparent;
 }
 .room > .light + .light { border-top: 1px solid #9ba99d; }
-.light-detail { line-height: 1.45; overflow-wrap: anywhere; }
+/* Switch page: one compact row per lamp (name, status, one control); the whole row taps the control. */
+.room > .light {
+  position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: .75rem;
+  min-height: 5rem; padding: .75rem 1.15rem;
+}
+.room > .light h3 { grid-column: 1; }
+.room > .light .state { grid-column: 1; justify-self: start; margin-top: .3rem; }
+.room > .light button { grid-column: 2; grid-row: 1 / span 2; }
+.room > .light button::after { content: ""; position: absolute; inset: 0; }
+.room > .light .refresh-light { min-height: 2.75rem; padding-inline: .9rem; font-size: 1rem; }
+.room > .light .light-switch {
+  width: 3.75rem; min-height: 2.1rem; padding: 0; border: 2px solid #9ba99d; border-radius: 1.1rem;
+  background: radial-gradient(circle at 1rem 50%, #fff 0 .75rem, transparent .8rem), #9ba99d;
+}
+.room > .light .light-switch[aria-checked="true"] {
+  border-color: #29563f;
+  background: radial-gradient(circle at calc(100% - 1rem) 50%, #fff 0 .75rem, transparent .8rem), #29563f;
+}
+.room > .light .light-switch[aria-busy="true"] { opacity: .6; cursor: wait; }
+.room > .light[data-availability="stale"] .light-switch { opacity: .55; }
+.room > .light .light-switch:disabled { opacity: .5; }
+#connection[data-level="reconnecting"] {
+  position: fixed; inset: auto 0 0 0; z-index: 10; min-height: 0; margin: 0; padding: .6rem 1rem;
+  color: white; background: #526256; text-align: center; font-weight: 650;
+}
 .state[data-state="unknown"] { color: #6d4219; background: #fff0d7; }
 .invitation-qr svg { display: block; max-width: 100%; height: auto; margin: 1.5rem auto; }
 .invitation-address { font-size: 1.3rem; font-weight: 650; overflow-wrap: anywhere; }

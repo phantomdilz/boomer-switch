@@ -17,6 +17,8 @@ roomPicker.addEventListener("change", () => {
 const entry = window.HouseLightsEntry;
 const retryAccess = document.querySelector("#retry-access");
 const lights = new Map();
+const queue = [];
+let looking = false;
 let csrf = "";
 let busy = false;
 let checking = false;
@@ -67,10 +69,11 @@ function preferredLights() {
 const updates = new UpdateClock(
   () => request("api/lights", {operation_id:crypto.randomUUID(), action:"read", background:true, preferred:preferredLights()}, 3000),
   result => { lastAccess = Date.now(); show(result); },
-  () => {
+  error => {
     homeReady = false; lastAccess = 0;
-    clearControls("State updates are unavailable. Checking home access again.");
+    (gone(error) ? clearControls : suspend)("State updates are unavailable. Checking home access again.");
   });
+function gone(error) { return error.status === 401 || error.status === 403; }
 function enableForms() {
   document.querySelectorAll("form fieldset").forEach(fieldset => fieldset.disabled = busy || !entry.canSubmit);
   document.querySelector("#entry-recovery").hidden = !entry.recoveryHint;
@@ -97,32 +100,43 @@ function text(element, value) {
   if (element.textContent !== value) element.textContent = value;
 }
 function syncControls() {
-  if (homeReady && approved) connectionMessage(operation ? "Waiting for " + lights.get(operation.lightId)?.name + "." : automaticUpdates ? "States update automatically while this page is visible." : "Choose a light. State is checked only when you request it.");
+  const now = Date.now();
   for (const light of lights.values()) {
     const pending = operation?.lightId === light.light_id;
-    const fresh = light.confirmedAt !== null && Date.now() >= light.confirmedAt && Date.now() - light.confirmedAt < (automaticUpdates ? 45000 : 5000);
-    const state = fresh ? light.state : light.state === "on" || light.state === "off" ? "stale" : light.state;
-    light.card.dataset.availability = state === "on" || state === "off" ? "online" : state === "stale" ? "stale" : state === "unavailable" ? "unavailable" : "unknown";
-    text(light.stateLine, pending ? "Checking" : state === "stale" ? light.state === "on" ? "On" : "Off" : {on: "On", off: "Off", unknown: "Unknown", unavailable: "Unavailable", unchecked: "Not checked"}[state]);
-    light.stateLine.dataset.state = state;
-    const last = light.lastConfirmed;
-    const elapsed = last && Date.now() >= last.at ? Math.floor((Date.now()-last.at)/1000) : null;
-    text(light.detail, pending ? operation.message : elapsed !== null
-      ? "Last confirmed: " + (last.state === "on" ? "On" : "Off") + " · " + elapsed + "s ago." + (state === "stale" ? " Stale; waiting for an update." : ["unknown","unavailable"].includes(state) ? " Current state is " + state + "." : "")
-      : light.message);
-    const blocked = !homeReady || busy || operation !== null;
-    light.on.disabled = blocked || light.needsRefresh;
-    light.off.disabled = blocked || light.needsRefresh;
-    light.refresh.disabled = blocked;
-    light.on.setAttribute("aria-pressed", String(fresh && !pending && light.state === "on"));
-    light.off.setAttribute("aria-pressed", String(fresh && !pending && light.state === "off"));
-    light.card.setAttribute("aria-busy", String(pending));
+    const queued = queue.find(item => item.lightId === light.light_id);
+    const working = pending || queued !== undefined;
+    const wanted = pending ? operation.target : queued?.action;
+    const target = wanted === "read" ? null : wanted;
+    const known = (light.state === "on" || light.state === "off") && !light.needsRefresh;
+    const fresh = !light.kept && light.confirmedAt !== null && now >= light.confirmedAt && now - light.confirmedAt < (automaticUpdates ? 45000 : 5000);
+    let status = target ? "Turning " + target + "…" : working ? "Checking…" : light.state === "unchecked" ? "Not checked" : "Didn't respond";
+    if (!working && known) {
+      const minutes = Math.floor(Math.max(0, now - light.confirmedAt) / 60000);
+      status = (light.state === "on" ? "On" : "Off") + (fresh ? "" : " · last seen " + (minutes ? minutes + " min ago" : "just now"));
+    }
+    text(light.stateLine, status);
+    light.stateLine.dataset.state = working ? "pending" : known && !fresh ? "stale" : light.state;
+    light.card.dataset.availability = known ? fresh ? "online" : "stale" : "unknown";
+    light.card.setAttribute("aria-busy", String(working));
+    light.toggle.hidden = !known; light.refresh.hidden = known;
+    light.toggle.disabled = !homeReady || (busy && !operation);
+    light.toggle.setAttribute("aria-checked", String(target ? target === "on" : light.state === "on"));
+    light.toggle.setAttribute("aria-busy", String(Boolean(target)));
+    light.refresh.disabled = !homeReady || (busy && !operation) || working;
   }
+}
+// Brief problem: keep the rows and scroll position, show a fixed "Reconnecting…" bar, disable the switches.
+function suspend(message) {
+  if (!lights.size) { clearControls(message); return; }
+  updates.setActive(false); version += 1; queue.length = 0;
+  if (operation) finishUnavailable(lights.get(operation.lightId), "unknown");
+  connection.hidden = false; connectionMessage("Reconnecting…"); connection.dataset.level = "reconnecting";
+  syncControls();
 }
 function clearControls(message) {
   updates.setActive(false); automaticUpdates = false; stateGeneration = null;
   version += 1;
-  operation = null;
+  operation = null; queue.length = 0; statusLine.hidden = false;
   controls.hidden = true;
   lights.clear(); rooms.replaceChildren(); catalogSignature = ""; directCommands = false;
   roomPicker.replaceChildren();
@@ -146,7 +160,7 @@ function renderCatalog(items, legacy) {
   const ordered = [...items].sort((a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name) || a.light_id.localeCompare(b.light_id));
   const signature = JSON.stringify([legacy, ordered.map(({light_id, name, room}) => [light_id, name, room])]);
   if (signature === catalogSignature) return;
-  updates.interrupt(); version += 1; operation = null; lights.clear(); rooms.replaceChildren();
+  updates.interrupt(); version += 1; operation = null; queue.length = 0; lights.clear(); rooms.replaceChildren();
   catalogSignature = signature; legacyCatalog = legacy;
   const prompt = document.createElement("option");
   prompt.value = "";
@@ -169,22 +183,18 @@ function renderCatalog(items, legacy) {
     const card = document.createElement("article"); card.className = "light"; card.dataset.lightId = item.light_id;
     const heading = document.createElement("h3"); heading.textContent = item.name;
     const stateLine = document.createElement("p"); stateLine.className = "state"; stateLine.setAttribute("role", "status");
-    const detail = document.createElement("p"); detail.className = "light-detail";
-    const actions = document.createElement("div"); actions.className = "actions";
-    const on = document.createElement("button"); const off = document.createElement("button"); const refresh = document.createElement("button");
-    for (const [button, label, action] of [[on, "On", "on"], [off, "Off", "off"], [refresh, "Refresh state", "read"]]) {
-      button.type = "button"; button.textContent = label; button.dataset.action = action;
-      button.setAttribute("aria-label", label + ": " + item.name + " (" + item.room + ")");
-      button.addEventListener("click", () => startOperation(action, item.light_id));
-    }
-    stateLine.dataset.role = "state"; detail.dataset.role = "detail"; refresh.className = "refresh-light";
-    if (!lights.size) {
-      card.id = "light-card"; heading.id = "light-name"; stateLine.id = "light-state";
-      on.id = "light-on"; off.id = "light-off"; refresh.id = "refresh-light";
-    }
-    actions.append(on, off); card.append(heading, stateLine, detail, actions, refresh); group.append(card);
-    lights.set(item.light_id, {...item, card, stateLine, detail, on, off, refresh,
-      state: "unchecked", confirmedAt: null, lastConfirmed:null, reportSample:null, uncertain:false, recoveryBarrier:null, needsRefresh: false, message: "Waiting for a device report. You can also choose Refresh state, On, or Off."});
+    const toggle = document.createElement("button"); const refresh = document.createElement("button");
+    toggle.type = "button"; toggle.className = "light-switch"; toggle.setAttribute("role", "switch"); toggle.setAttribute("aria-checked", "false");
+    toggle.setAttribute("aria-label", item.name + ", " + item.room);
+    toggle.addEventListener("click", () => tap(item.light_id));   // returns the command promise
+    refresh.type = "button"; refresh.className = "refresh-light"; refresh.textContent = "Check again";
+    refresh.setAttribute("aria-label", "Check again: " + item.name + ", " + item.room);
+    refresh.addEventListener("click", () => tap(item.light_id, true));
+    stateLine.dataset.role = "state";
+    if (!lights.size) { card.id = "light-card"; heading.id = "light-name"; stateLine.id = "light-state"; }
+    card.append(heading, stateLine, toggle, refresh); group.append(card);
+    lights.set(item.light_id, {...item, card, stateLine, toggle, refresh,
+      state: "unchecked", confirmedAt: null, kept: false, reportSample:null, uncertain:false, recoveryBarrier:null, needsRefresh: false});
   }
   roomNavigation.hidden = groups.size < 2;
   syncControls();
@@ -203,21 +213,25 @@ function showStates(result) {
     seen.add(item.light_id);
   }
   if (stateGeneration !== result.state_generation) {
-    for (const light of lights.values()) {light.state="unchecked"; light.confirmedAt=null; light.lastConfirmed=null; light.reportSample=null; light.recoveryBarrier=null; light.needsRefresh=light.uncertain;}
+    for (const light of lights.values()) {
+      light.kept = light.state === "on" || light.state === "off";   // keep a known state, shown as old, until a new report
+      if (!light.kept) {light.state="unchecked"; light.confirmedAt=null;}
+      light.reportSample=null; light.recoveryBarrier=null; light.needsRefresh=light.uncertain;
+    }
     stateGeneration = result.state_generation;
   }
   for (const item of result.states) {
     const light = lights.get(item.light_id);
     if (operation?.lightId === item.light_id || item.sample !== null && light.reportSample !== null && item.sample < light.reportSample) continue;
+    if (light.kept && item.availability === "unchecked") continue;
     if (light.uncertain) {
       if (light.recoveryBarrier === null) light.recoveryBarrier = result.state_time;
       if (item.sample === null || item.sample <= light.recoveryBarrier || item.availability !== "online") continue;
       light.uncertain = false; light.recoveryBarrier = null;
     }
-    light.reportSample = item.sample;
+    light.reportSample = item.sample; light.kept = false;
     light.state = item.state === "unavailable" && item.availability === "unchecked" ? "unchecked" : item.state === "unavailable" && item.availability === "unknown" ? "unknown" : item.state;
     light.confirmedAt = ["online","stale"].includes(item.availability) ? Date.now()-item.age_ms : null;
-    light.lastConfirmed = item.last_confirmed && item.last_confirmed.age_ms !== null ? {state:item.last_confirmed.state,at:Date.now()-item.last_confirmed.age_ms} : null;
     light.needsRefresh = ["unknown","unavailable"].includes(item.availability);
   }
 }
@@ -235,16 +249,18 @@ function show(result) {
     const message = mismatch
       ? "Error: This connection differs from the last reported home connection. Connect to the home Wi-Fi, then refresh this page."
       : "The home connection is unavailable. Wait and refresh this page. This can take up to 60 seconds.";
-    clearControls(message); connectionMessage(message, mismatch);
+    if (approved && !mismatch) suspend(message);
+    else { clearControls(message); connectionMessage(message, mismatch); }
   } else {
     renderCatalog(catalog(result), !Object.hasOwn(result, "lights"));
     automaticUpdates = result.automatic_updates === true;
     if (automaticUpdates) showStates(result);
     updates.setActive(automaticUpdates && !document.hidden);
     controls.hidden = false;
-    connectionMessage("Choose a light. State is checked only when you request it.");
+    connection.hidden = true;
     syncControls();
   }
+  statusLine.hidden = lights.size > 0;
 }
 async function submit(path, body) {
   if (busy || !entry.canSubmit) return;
@@ -259,16 +275,33 @@ async function submit(path, body) {
 details.addEventListener("submit", event => {event.preventDefault(); submit("api/register", {name: document.querySelector("#name").value, email: document.querySelector("#email").value});});
 verification.addEventListener("submit", event => {event.preventDefault(); submit("api/verify", {code: document.querySelector("#code").value});});
 document.querySelector("#resend").addEventListener("click", () => submit("api/resend", {}));
-function finishUnavailable(light, state, message) {
-  operation = null; light.state = state; light.confirmedAt = null; light.needsRefresh = true; light.message = message;
+function finishUnavailable(light, state) {
+  operation = null; light.state = state; light.confirmedAt = null; light.needsRefresh = true; light.kept = false;
   if (state === "unknown") {light.uncertain = true; light.recoveryBarrier = null;}
+  syncControls(); drain();
+}
+// Send the next queued tap, skipping any lamp whose state is no longer known.
+function drain() {
+  while (!operation && !busy && homeReady && queue.length) {
+    const next = queue.shift(), light = lights.get(next.lightId);
+    if (light && (next.action === "read" || !light.needsRefresh && (light.state === "on" || light.state === "off"))) { void startOperation(next.action, next.lightId); return; }
+  }
   syncControls();
 }
+function tap(lightId, check = false) {
+  const light = lights.get(lightId);   // pending or queued lamps ignore further taps
+  if (!light || !homeReady || operation?.lightId === lightId || queue.some(item => item.lightId === lightId)) return;
+  if (!check && (light.needsRefresh || light.state !== "on" && light.state !== "off")) return;
+  const action = check ? "read" : light.state === "on" ? "off" : "on";
+  if (operation) { queue.push({action, lightId}); syncControls(); return; }
+  return startOperation(action, lightId);
+}
 function operationError(error, light) {
-  if (error.status === 401 || error.status === 403) {
+  queue.length = 0;
+  if (gone(error)) {
     homeReady = false; clearControls(error.message + " Check access before another command."); lastAccess = 0;
   } else {
-    finishUnavailable(light, "unknown", "Result unconfirmed. Choose Refresh state before another command.");
+    finishUnavailable(light, "unknown");
   }
 }
 async function startOperation(action, lightId, followUp = null) {
@@ -279,8 +312,7 @@ async function startOperation(action, lightId, followUp = null) {
   if (action !== "read" && !fresh && !directCommands) { followUp = action; action = "read"; }
   version += 1; busy = true;
   const id = crypto.randomUUID();
-  const current = {id, lightId, until: Date.now() + 8000, version, followUp,
-    message: action === "read" ? followUp ? "Checking state before turning " + followUp + "." : "Checking current state." : "Waiting for command result."};
+  const current = {id, lightId, until: Date.now() + 8000, version, followUp, target: followUp || (action === "read" ? null : action)};
   operation = current; syncControls();
   try {
     const body = {operation_id: id, action};
@@ -296,28 +328,29 @@ async function checkOperation() {
   if (!operation || busy || !homeReady) return;
   const current = operation; const light = lights.get(current.lightId);
   if (Date.now() >= current.until) {
-    finishUnavailable(light, "unknown", "Result unconfirmed. Choose Refresh state before another command."); return;
+    finishUnavailable(light, "unknown"); return;
   }
   try {
     const result = await request("api/operations/" + current.id, undefined, Math.max(1, Math.min(3000, current.until - Date.now())));
     if (operation !== current || !light) return;
     if (current.version !== version) {
-      finishUnavailable(light, "unknown", "Access changed. Choose Refresh state before another command."); return;
+      finishUnavailable(light, "unknown"); return;
     }
     if (Date.now() >= current.until) {
-      finishUnavailable(light, "unknown", "Result arrived too late. Choose Refresh state before another command."); return;
+      finishUnavailable(light, "unknown"); return;
     }
     if (result.operation_id !== current.id) throw Error("Result identity is unavailable.");
     if (result.light_id !== current.lightId && !(legacyCatalog && lights.size === 1 && result.light_id === undefined)) throw Error("Result target is unavailable.");
     if (result.status === "confirmed" && ["on", "off"].includes(result.state)
       && (result.availability === "online" || result.availability === undefined && legacyCatalog && lights.size === 1)) {
-      operation = null; light.state = result.state; light.confirmedAt = Date.now(); light.lastConfirmed = {state:result.state,at:Date.now()}; light.needsRefresh = false;
+      operation = null; light.state = result.state; light.confirmedAt = Date.now(); light.needsRefresh = false; light.kept = false;
       light.uncertain = false; light.recoveryBarrier = null;
-      light.message = "Confirmed state from this light."; syncControls();
+      syncControls();
       if (current.followUp) await startOperation(current.followUp, current.lightId);
+      drain();
     } else if (["unknown", "denied", "not_started", "confirmed"].includes(result.status) || Date.now() >= current.until) {
       const unavailable = result.availability === "unavailable" || ["denied", "not_started"].includes(result.status);
-      finishUnavailable(light, unavailable ? "unavailable" : "unknown", "Result unavailable. Choose Refresh state before another command.");
+      finishUnavailable(light, unavailable ? "unavailable" : "unknown");
     }
   } catch (error) {
     if (operation === current) operationError(error, light);
@@ -329,26 +362,30 @@ async function refresh() {
   if (automaticUpdates && homeReady && !operation) { void updates.tick(); return; }
   checking = true; const started = version;
   try {
-    if (Date.now() - lastAccess < 3000) {
-      if (operation) await checkOperation();
-      return;
-    }
+    if (Date.now() - lastAccess < 3000) return;
     lastAccess = Date.now();
     const result = await entry.bootstrap(request, "api/access", "api/invite");
     if (started !== version) return;
     show(result); retryAccess.hidden = true;
-    if (operation) await checkOperation();
-  } catch {
+  } catch (error) {
     if (started !== version) return;
-    entry.invalidate(); retryAccess.hidden = false;
-    statusLine.textContent = "Access unavailable. The page will check again.";
-    homeReady = false; connection.hidden = false;
-    clearControls("Home access is unavailable. This page will check again.");
+    entry.invalidate(); homeReady = false; connection.hidden = false;
+    if (gone(error) || !lights.size) {
+      retryAccess.hidden = false;
+      clearControls("Home access is unavailable. This page will check again.");
+      statusLine.textContent = "Access unavailable. The page will check again.";
+    } else suspend();
   } finally { checking = false; enableForms(); }
 }
+// Result lookups run on their own timer (never overlapping), separate from the access check.
+async function pollOperation() {
+  if (looking || !operation) return;
+  looking = true;
+  try { await checkOperation(); } finally { looking = false; }
+}
 document.addEventListener("visibilitychange", () => {
-  homeReady = false; clearControls("Checking home access"); lastAccess = 0; refresh();
+  homeReady = false; suspend("Checking home access"); lastAccess = 0; refresh();
 });
 retryAccess.addEventListener("click", () => { lastAccess = 0; refresh(); });
 window.addEventListener("house-lights-entry", () => { homeReady = false; clearControls("Checking home access"); lastAccess = 0; enableForms(); refresh(); });
-refresh(); setInterval(refresh, 1000); enableForms();
+refresh(); setInterval(refresh, 1000); setInterval(pollOperation, 350); enableForms();

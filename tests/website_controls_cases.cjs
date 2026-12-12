@@ -50,10 +50,11 @@ async function fixture(access={status:"approved",home_ready:true,home_status:"re
     }
     return value;
   };
-  let sequence=0,interval;
+  let sequence=0,interval,poll;
   const operations=new Map();
   const fetch=async(path,options)=>{
     const body=options.body?JSON.parse(options.body):null;f.requests.push({path,body});
+    if(f.failStatus&&path===f.failPath)return {ok:false,status:f.failStatus,json:async()=>({error:"Synthetic denial"})};
     let value;
     if(path==="api/access") value=f.accessResult();
     else if(path==="api/lights") {
@@ -92,15 +93,19 @@ async function fixture(access={status:"approved",home_ready:true,home_status:"re
   const window={HouseLightsEntry:entry,innerHeight:740,listeners:{},addEventListener(name,fn){this.listeners[name]=fn;}};
   const context={document,window,fetch,Date:Clock,
     crypto:{randomUUID:()=>"operation-"+(++sequence)},AbortSignal:{timeout:()=>undefined},
-    setInterval(fn){interval=fn;},console};
+    setInterval(fn,ms){if(ms===350)poll=fn;else interval=fn;},console};
   vm.createContext(context);vm.runInContext(source,context);
   const settle=()=>new Promise(resolve=>setImmediate(resolve));await settle();
   f.entryChange=()=>window.listeners["house-lights-entry"]();
   f.eval=code=>vm.runInContext(code,context);f.context=context;
-  f.tick=async(seconds=1)=>{f.now+=seconds*1000;await interval();await settle();};
+  f.tick=async(seconds=1)=>{f.now+=seconds*1000;await interval();await poll();await settle();};
   f.light=id=>f.eval("lights.get("+JSON.stringify(id)+")");
   return f;
 }
+const known=async(f,id)=>{await f.light(id).refresh.click();await f.tick();};
+const actions=f=>f.posts.map(p=>[p.action,p.light_id]);
+const text=(f,id)=>f.light(id).stateLine.textContent;
+const element=(f,id)=>f.document.querySelector(id);
 test("a server without automatic-update capability keeps the explicit-read fallback",async()=>{
   const f=await fixture();
   assert.equal(f.eval("lights.size"),3);
@@ -113,75 +118,85 @@ test("a server without automatic-update capability keeps the explicit-read fallb
   assert.equal(hostile.light("safe").card.children[0].textContent,"<img src=x>");
   assert.equal(hostile.light("safe").card.children[0].children.length,0,"labels are text, not HTML");
 });
-test("one explicit On request checks only its target, then dispatches once",async()=>{
-  const f=await fixture();await f.light("desk").on.click();
-  assert.deepEqual(f.posts.map(p=>[p.action,p.light_id]),[["read","desk"]]);
-  assert.ok(f.light("hall").refresh.disabled,"a pending request cannot silently queue another target");
-  await f.tick();assert.deepEqual(f.posts.map(p=>[p.action,p.light_id]),[["read","desk"],["on","desk"]]);
-  await f.tick();assert.equal(f.light("desk").stateLine.textContent,"On");
-  assert.equal(f.light("hall").stateLine.textContent,"Not checked");
-  for(let i=0;i<9;i++)await f.tick();assert.equal(f.posts.length,2,"idle and stale displays do not read devices");
-  await f.light("desk").off.click();await f.tick();await f.tick();
-  assert.deepEqual(f.posts.slice(2).map(p=>[p.action,p.light_id]),[["read","desk"],["off","desk"]]);
+test("one explicit tap checks only its target, then dispatches once",async()=>{
+  const f=await fixture();await known(f,"desk");
+  assert.deepEqual(actions(f),[["read","desk"]]);
+  assert.equal(text(f,"desk"),"Off");assert.equal(text(f,"hall"),"Not checked");
+  await f.tick(5);assert.equal(text(f,"desk"),"Off · last seen just now");
+  await f.light("desk").toggle.click();
+  assert.deepEqual(actions(f).slice(1),[["read","desk"]],"old state is read first");
+  assert.equal(text(f,"desk"),"Turning on…");
+  assert.equal(f.light("desk").toggle.attributes["aria-checked"],"true");assert.equal(f.light("desk").toggle.attributes["aria-busy"],"true");
+  assert.equal(f.light("hall").refresh.disabled,false,"an unrelated lamp stays usable");
+  await f.tick();assert.deepEqual(actions(f).slice(1),[["read","desk"],["on","desk"]]);
+  await f.tick();assert.equal(text(f,"desk"),"On");assert.equal(f.light("desk").toggle.attributes["aria-busy"],"false");
+  assert.equal(text(f,"hall"),"Not checked");
+  for(let i=0;i<9;i++)await f.tick();assert.equal(f.posts.length,3,"idle and old displays do not read devices");
+  await f.light("desk").toggle.click();await f.tick();await f.tick();
+  assert.deepEqual(actions(f).slice(3),[["read","desk"],["off","desk"]],"the tap sends the opposite of the switch");
 });
 test("direct command capability skips redundant reads but keeps unknown recovery explicit",async()=>{
   const f=await fixture({status:"approved",home_ready:true,lights:catalog,direct_commands:true});
-  await f.light("desk").on.click();
-  assert.deepEqual(f.posts.map(p=>[p.action,p.light_id]),[["on","desk"]]);
-  assert.equal(f.light("desk").stateLine.textContent,"Checking","never show optimistic On");
-  await f.tick();assert.equal(f.light("desk").stateLine.textContent,"On");
+  await known(f,"desk");
+  await f.light("desk").toggle.click();
+  assert.deepEqual(actions(f),[["read","desk"],["on","desk"]]);
+  assert.equal(text(f,"desk"),"Turning on…","never show optimistic On");
+  await f.tick();assert.equal(text(f,"desk"),"On");
   for(let i=0;i<9;i++)await f.tick();
-  assert.equal(f.posts.length,1,"no automatic reads after state expires");
+  assert.equal(f.posts.length,2,"no automatic reads after state expires");
   f.result=async op=>({status:"unknown",state:"unavailable",availability:"unknown",light_id:op.light_id});
-  await f.light("desk").off.click();await f.tick();
-  assert.deepEqual(f.posts.map(p=>p.action),["on","off"]);
-  assert.equal(f.light("desk").stateLine.textContent,"Unknown");assert.ok(f.light("desk").on.disabled);
-  await f.light("desk").on.click();assert.equal(f.posts.length,2,"unknown result never causes automatic retry");
+  await f.light("desk").toggle.click();await f.tick();
+  assert.deepEqual(f.posts.map(p=>p.action),["read","on","off"]);
+  assert.equal(text(f,"desk"),"Didn't respond");assert.ok(f.light("desk").toggle.hidden);assert.equal(f.light("desk").refresh.hidden,false);
+  await f.light("desk").toggle.click();assert.equal(f.posts.length,3,"unknown result never causes automatic retry");
   f.result=null;await f.light("desk").refresh.click();await f.tick();
-  assert.deepEqual(f.posts.map(p=>p.action),["on","off","read"]);
-  assert.equal(f.light("desk").on.disabled,false);
+  assert.deepEqual(f.posts.map(p=>p.action),["read","on","off","read"]);
+  assert.equal(f.light("desk").toggle.hidden,false);
 });
 test("only an explicit direct capability bypasses the legacy preread",async()=>{
   for(const flag of [undefined,false,"true"]) {
     const f=await fixture({status:"approved",home_ready:true,lights:catalog,direct_commands:flag});
-    await f.light("desk").on.click();assert.deepEqual(f.posts.map(p=>p.action),["read"]);
+    await known(f,"desk");await f.tick(5);
+    await f.light("desk").toggle.click();assert.deepEqual(f.posts.map(p=>p.action),["read","read"]);
   }
 });
-test("unavailable and unknown are independent and block follow-up commands",async()=>{
+test("unavailable and unknown are independent and need Check again",async()=>{
   const f=await fixture();f.result=async op=>({status:"not_started",state:"unavailable",availability:"unavailable",light_id:op.light_id});
   await f.light("window").refresh.click();await f.tick();
-  assert.equal(f.light("window").stateLine.textContent,"Unavailable");assert.ok(f.light("window").on.disabled);
-  assert.equal(f.light("desk").stateLine.textContent,"Not checked");assert.equal(f.light("desk").on.disabled,false);
+  assert.equal(text(f,"window"),"Didn't respond");assert.equal(f.light("window").stateLine.dataset.state,"unavailable");
+  assert.ok(f.light("window").toggle.hidden);assert.equal(f.light("window").refresh.hidden,false);
+  assert.equal(text(f,"desk"),"Not checked");assert.equal(f.light("desk").refresh.disabled,false);
   f.result=async op=>({status:"unknown",state:"unavailable",availability:"unknown",light_id:op.light_id});
-  await f.light("desk").on.click();await f.tick();
-  assert.equal(f.light("desk").stateLine.textContent,"Unknown");assert.ok(f.light("desk").on.disabled);
-  assert.deepEqual(f.posts.map(p=>p.action),["read","read"],"no automatic On follows an unconfirmed read");
-  f.result=null;await f.light("desk").refresh.click();await f.tick();assert.equal(f.light("desk").on.disabled,false);
+  await f.light("desk").refresh.click();await f.tick();
+  assert.equal(text(f,"desk"),"Didn't respond");assert.equal(f.light("desk").stateLine.dataset.state,"unknown");assert.ok(f.light("desk").toggle.hidden);
+  assert.deepEqual(f.posts.map(p=>p.action),["read","read"],"nothing follows an unconfirmed read");
+  f.result=null;await f.light("desk").refresh.click();await f.tick();assert.equal(f.light("desk").toggle.hidden,false);
 });
 test("a mismatched or missing multi-light receipt cannot update another card",async()=>{
   for(const wrong of ["hall",undefined]) {
     const f=await fixture();f.result=async()=>({status:"confirmed",state:"on",availability:"online",light_id:wrong});
-    await f.light("desk").on.click();await f.tick();
-    assert.equal(f.light("desk").stateLine.textContent,"Unknown");assert.equal(f.light("hall").stateLine.textContent,"Not checked");
+    await f.light("desk").refresh.click();await f.tick();
+    assert.equal(text(f,"desk"),"Didn't respond");assert.equal(text(f,"hall"),"Not checked");
     assert.equal(f.posts.length,1);
   }
 });
 test("another operation, late replies and targeted singleton gaps cannot authorize follow-up",async()=>{
   for(const bad of ["identity","late","singleton"]) {
     const f=await fixture(bad==="singleton"?{status:"approved",home_ready:true,lights:[catalog[0]]}:undefined);
+    await known(f,"desk");await f.tick(5);
     f.result=async op=>{
       if(bad==="late")f.now+=9000;
       return {operation_id:bad==="identity"?"another-request":op.operation_id,status:"confirmed",state:"off",light_id:op.light_id,
         availability:bad==="singleton"?undefined:"online"};
     };
-    await f.light("desk").on.click();await f.tick();
-    assert.equal(f.posts.length,1);assert.equal(f.light("desk").stateLine.textContent,"Unknown");
+    await f.light("desk").toggle.click();await f.tick();
+    assert.equal(f.posts.length,2,"the bad pre-read result never authorizes the command");assert.equal(text(f,"desk"),"Didn't respond");
   }
 });
 test("offsite, denial, catalog changes and hidden tabs cancel any pending intent",async()=>{
   for(const change of ["offsite","denied","catalog","hidden","entry"]) {
-    const f=await fixture();f.result=async op=>({status:"queued",light_id:op.light_id});
-    await f.light("desk").on.click();
+    const f=await fixture();await known(f,"desk");await f.tick(5);f.result=async op=>({status:"queued",light_id:op.light_id});
+    await f.light("desk").toggle.click();
     if(change==="hidden") {f.document.hidden=true;f.document.listeners.visibilitychange();}
     else if(change==="entry")f.entryChange();
     else {
@@ -190,27 +205,28 @@ test("offsite, denial, catalog changes and hidden tabs cancel any pending intent
       await f.tick(3);
     }
     f.result=null;for(let i=0;i<4;i++)await f.tick();
-    assert.equal(f.posts.length,1,"superseded read never leads to a command");
-    if(!["catalog","entry"].includes(change))assert.equal(f.document.querySelector("#rooms").children.length,0);
+    assert.equal(f.posts.length,2,"superseded read never leads to a command");
+    if(["offsite","denied"].includes(change))assert.equal(f.document.querySelector("#rooms").children.length,0);
     if(change==="offsite")assert.equal(f.document.querySelector("#connection").attributes.role,"alert");
   }
 });
 test("expired operations stop polling and stale confirmed receipts cannot trigger commands",async()=>{
   const f=await fixture();f.result=async op=>({status:"queued",light_id:op.light_id});
-  await f.light("desk").on.click();for(let i=0;i<10;i++)await f.tick();
-  assert.equal(f.light("desk").stateLine.textContent,"Unknown");
+  await f.light("desk").refresh.click();for(let i=0;i<10;i++)await f.tick();
+  assert.equal(text(f,"desk"),"Didn't respond");
   const lookups=f.requests.filter(r=>r.path.startsWith("api/operations/")).length;
   for(let i=0;i<10;i++)await f.tick();
   assert.equal(f.requests.filter(r=>r.path.startsWith("api/operations/")).length,lookups);
   assert.equal(f.posts.length,1);
   f.result=async op=>({status:"confirmed",state:"on",availability:"unknown",light_id:op.light_id});
   await f.light("desk").refresh.click();await f.tick();
-  assert.equal(f.light("desk").stateLine.textContent,"Unknown");assert.ok(f.light("desk").on.disabled);
+  assert.equal(text(f,"desk"),"Didn't respond");assert.ok(f.light("desk").toggle.hidden);
 });
 test("legacy singleton metadata and receipts remain safe and usable",async()=>{
   const f=await fixture({status:"approved",home_ready:true,light:catalog[0]});
-  await f.light("desk").on.click();await f.tick();await f.tick();
-  assert.equal(f.light("desk").stateLine.textContent,"On");assert.ok(f.posts.every(p=>!Object.hasOwn(p,"light_id")));
+  await known(f,"desk");await f.tick(5);
+  await f.light("desk").toggle.click();await f.tick();await f.tick();
+  assert.equal(text(f,"desk"),"On");assert.equal(f.posts.length,3);assert.ok(f.posts.every(p=>!Object.hasOwn(p,"light_id")));
 });
 test("invalid catalogs fail closed without rendering partial labels",async()=>{
   for(const items of [[],[catalog[0],catalog[0]],Array.from({length:33},(_,i)=>({...catalog[0],light_id:"lamp-"+i})),[{...catalog[0],room:"bad\nroom"}]]) {
@@ -231,36 +247,36 @@ test("automatic updates read serially, show external changes and retain age labe
   for(let i=0;i<10;i++)await f.tick();
   assert.equal(f.light("desk").stateLine.textContent,"On");
   f.performReads=false;for(let i=0;i<50;i++)await f.tick();
-  assert.equal(f.light("desk").stateLine.textContent,"On","old reports keep the last actual state legible");
+  assert.match(text(f,"desk"),/^On · last seen (just now|\d+ min ago)$/,"old reports keep the last actual state, with its age");
   assert.equal(f.light("desk").stateLine.dataset.state,"stale");
-  assert.match(f.light("desk").detail.textContent,/Last confirmed: On .* ago.*Stale/);
   f.sample("desk","unavailable","unavailable");await f.tick(2);
-  assert.equal(f.light("desk").stateLine.textContent,"Unavailable");
-  assert.match(f.light("desk").detail.textContent,/Last confirmed: On/);
+  assert.equal(text(f,"desk"),"Didn't respond");
 });
 
 test("automatic HTTP never blocks a tap or paints its old reply over a command",async()=>{
   const f=await fixture(undefined,true);let release;
+  for(let i=0;i<7;i++)await f.tick();
   f.autoHook=()=>new Promise(resolve=>{release=()=>resolve(f.accessResult());});
   await f.tick(2);assert.equal(typeof release,"function");
-  assert.equal(f.light("desk").on.disabled,false);
-  await f.light("desk").on.click();
-  assert.deepEqual(f.posts.map(p=>[p.action,p.light_id]),[["on","desk"]]);
+  assert.equal(f.light("desk").toggle.disabled,false);
+  await f.light("desk").toggle.click();
+  assert.deepEqual(actions(f),[["on","desk"]]);
   release();await f.tick();
-  assert.equal(f.light("desk").stateLine.textContent,"On");
+  assert.equal(text(f,"desk"),"On");
   assert.equal(f.posts.length,1);
 });
 
 test("ambiguous dispatch stays unknown until evidence is newer than its recovery barrier",async()=>{
   const f=await fixture(undefined,true);await f.tick(2);f.performReads=false;f.loseAck=true;
-  await f.light("desk").on.click();assert.equal(f.light("desk").stateLine.textContent,"Unknown");
+  assert.equal(text(f,"desk"),"Off","a first report makes the switch available");
+  await f.light("desk").toggle.click();assert.equal(text(f,"desk"),"Didn't respond");
   for(let i=0;i<6;i++)await f.tick();
-  assert.equal(f.light("desk").stateLine.textContent,"Unknown","an old cached Off cannot clear ambiguity");
-  assert.equal(f.light("desk").on.disabled,true);assert.equal(f.posts.length,1);
+  assert.equal(text(f,"desk"),"Didn't respond","an old cached Off cannot clear ambiguity");
+  assert.equal(f.light("desk").toggle.hidden,true);assert.equal(f.posts.length,1);
   f.sample("desk","off","online",f.eval('lights.get("desk").recoveryBarrier')*1000);await f.tick(2);
-  assert.equal(f.light("desk").stateLine.textContent,"Unknown","an equal clock sample is not newer evidence");
+  assert.equal(text(f,"desk"),"Didn't respond","an equal clock sample is not newer evidence");
   f.sample("desk","off");await f.tick(2);
-  assert.equal(f.light("desk").stateLine.textContent,"Off");assert.equal(f.light("desk").on.disabled,false);
+  assert.equal(text(f,"desk"),"Off");assert.equal(f.light("desk").toggle.hidden,false);
   assert.equal(f.posts.length,1,"recovery never retries the uncertain On");
 });
 
@@ -268,9 +284,9 @@ test("automatic updates stop hidden or offsite, and late responses cannot restor
   const f=await fixture(undefined,true);await f.tick(2);
   f.document.hidden=true;f.document.listeners.visibilitychange();const count=f.autoPosts.length;
   for(let i=0;i<10;i++)await f.tick();
-  assert.equal(f.autoPosts.length,count);assert.equal(f.document.querySelector("#rooms").children.length,0);
+  assert.equal(f.autoPosts.length,count);assert.equal(f.document.querySelector("#rooms").children.length,2,"hidden keeps the rows");
   f.document.hidden=false;f.document.listeners.visibilitychange();await f.tick(3);
-  f.access={status:"approved",home_ready:false,home_status:"source_mismatch"};await f.tick(3);
+  f.access={status:"approved",home_ready:false,home_status:"source_mismatch"};await f.tick(3);await f.tick();
   assert.equal(f.document.querySelector("#controls").hidden,true);assert.equal(f.document.querySelector("#rooms").children.length,0);
   const stopped=f.autoPosts.length;await f.tick(10);assert.equal(f.autoPosts.length,stopped);
 });
@@ -284,4 +300,81 @@ test("room visibility hints and updates preserve picker focus and catalog identi
   assert.deepEqual([...f.autoPosts[0].body.preferred].sort(),["desk","window"]);
   assert.equal(f.light("desk").card,card);assert.equal(heading.focused,true);
   assert.equal(f.document.querySelector("#room-navigation").hidden,false);
+});
+
+const rowsOf=f=>[...element(f,"#rooms").children];
+const waiting={status:"approved",home_ready:false,home_status:"waiting"};
+test("one failed background update keeps the same rows, shows the bar, and recovers",async()=>{
+  const f=await fixture(undefined,true);for(let i=0;i<7;i++)await f.tick();
+  const sections=rowsOf(f),cards=catalog.map(item=>f.light(item.light_id).card);
+  let fail=true;f.autoHook=async()=>{if(fail){fail=false;throw Error("Synthetic update failure");}return f.accessResult();};
+  await f.tick(2);
+  assert.equal(element(f,"#connection").textContent,"Reconnecting…");assert.equal(element(f,"#connection").hidden,false);
+  assert.equal(element(f,"#connection").dataset.level,"reconnecting");
+  assert.deepEqual(rowsOf(f),sections);catalog.forEach((item,i)=>assert.equal(f.light(item.light_id).card,cards[i]));
+  assert.equal(text(f,"desk"),"Off");assert.equal(f.light("desk").toggle.disabled,true);
+  assert.equal(element(f,"#status").hidden,true);assert.equal(element(f,"#retry-access").hidden,true);
+  await f.tick(3);
+  assert.equal(element(f,"#connection").hidden,true);assert.equal(f.light("desk").toggle.disabled,false);
+  assert.deepEqual(rowsOf(f),sections);assert.equal(f.light("desk").card,cards[0]);
+});
+test("home_ready false (not source_mismatch) and hidden/visible keep the rows",async()=>{
+  const f=await fixture();const good=f.access;await known(f,"desk");
+  const sections=rowsOf(f),card=f.light("desk").card;
+  f.access=waiting;await f.tick(3);
+  assert.deepEqual(rowsOf(f),sections);assert.equal(f.light("desk").card,card);
+  assert.equal(element(f,"#connection").textContent,"Reconnecting…");assert.equal(f.light("desk").toggle.disabled,true);
+  assert.match(text(f,"desk"),/^Off/);
+  f.access=good;await f.tick(3);
+  assert.equal(element(f,"#connection").hidden,true);assert.equal(f.light("desk").toggle.disabled,false);assert.equal(f.light("desk").card,card);
+  f.document.hidden=true;f.document.listeners.visibilitychange();
+  assert.deepEqual(rowsOf(f),sections);assert.equal(f.light("desk").toggle.disabled,true);
+  f.document.hidden=false;f.document.listeners.visibilitychange();await f.tick(3);
+  assert.deepEqual(rowsOf(f),sections);assert.equal(f.light("desk").card,card);assert.equal(f.light("desk").toggle.disabled,false);
+});
+test("two quick taps on different lamps send both commands, in tap order",async()=>{
+  const f=await fixture({status:"approved",home_ready:true,lights:catalog,direct_commands:true});
+  await known(f,"desk");await known(f,"window");
+  const first=f.light("desk").toggle.click(),second=f.light("window").toggle.click();await Promise.all([first,second]);
+  assert.deepEqual(actions(f).slice(2),[["on","desk"]],"the second tap waits");
+  assert.equal(text(f,"window"),"Turning on…");assert.equal(f.light("hall").refresh.disabled,false);
+  await f.light("hall").refresh.click();assert.equal(text(f,"hall"),"Checking…","Check again waits its turn too");
+  await f.light("window").toggle.click();await f.light("desk").toggle.click();
+  assert.equal(f.eval("queue.length"),2,"a pending or queued lamp ignores further taps");
+  await f.tick();assert.deepEqual(actions(f).slice(2),[["on","desk"],["on","window"]]);
+  await f.tick();assert.deepEqual(actions(f).slice(4),[["read","hall"]]);
+  await f.tick();assert.equal(text(f,"desk"),"On");assert.equal(text(f,"window"),"On");assert.equal(text(f,"hall"),"Off");assert.equal(f.eval("queue.length"),0);
+});
+test("queued taps are dropped on disconnect and on page hidden",async()=>{
+  for(const how of ["disconnect","hidden"]) {
+    const f=await fixture({status:"approved",home_ready:true,lights:catalog,direct_commands:true});const good=f.access;
+    await known(f,"desk");await known(f,"window");f.result=async op=>({status:"queued",light_id:op.light_id});
+    await f.light("desk").toggle.click();await f.light("window").toggle.click();
+    assert.equal(f.eval("queue.length"),1);
+    if(how==="hidden"){f.document.hidden=true;f.document.listeners.visibilitychange();}
+    else {f.access=waiting;await f.tick(3);}
+    assert.equal(f.eval("queue.length"),0);assert.equal(text(f,"desk"),"Didn't respond","the interrupted command is unknown");
+    assert.match(text(f,"window"),/^Off/);
+    f.result=null;f.access=good;f.document.hidden=false;if(how==="hidden")f.document.listeners.visibilitychange();
+    await f.tick(3);await f.tick(3);
+    assert.equal(f.posts.length,3,"nothing is retried or sent late");assert.equal(f.light("window").toggle.disabled,false);
+  }
+});
+test("a generation reset keeps a known state as old until a new report arrives",async()=>{
+  const f=await fixture(undefined,true);for(let i=0;i<7;i++)await f.tick();
+  assert.equal(text(f,"desk"),"Off");
+  f.generation=2;f.reports={};f.good={};f.performReads=false;await f.tick(2);
+  assert.match(text(f,"desk"),/^Off · last seen /);assert.equal(f.light("desk").stateLine.dataset.state,"stale");
+  assert.equal(f.light("desk").toggle.hidden,false);
+  f.sample("desk","on");await f.tick(2);assert.equal(text(f,"desk"),"On");
+});
+test("401 and 403 remove the rows, other access failures keep them",async()=>{
+  for(const [status,path,automatic,rows] of [[401,"api/access",false,0],[403,"api/access",false,0],[401,"api/lights",true,0],[403,"api/lights",true,0],[500,"api/access",false,2]]) {
+    const f=await fixture(undefined,automatic);assert.equal(rowsOf(f).length,2);
+    f.failStatus=status;f.failPath=path;
+    // One due background update, or a few one-second access checks.
+    if(path==="api/lights")await f.tick(2);else for(let i=0;i<4;i++)await f.tick();
+    assert.equal(rowsOf(f).length,rows,status+" "+path);
+    if(!rows)assert.equal(element(f,"#controls").hidden,true);
+  }
 });
