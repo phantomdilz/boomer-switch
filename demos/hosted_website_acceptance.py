@@ -311,7 +311,7 @@ def run() -> None:
                     guest.bring_to_front()
                     expect(guest.locator("#status")).to_have_text("Access approved", timeout=15000)
                     expect(guest.locator("#light-state")).to_have_text("Off", timeout=15000)
-                    expect(guest.locator("#light-on")).to_be_enabled(timeout=15000)
+                    expect(guest.locator(".light-switch")).to_be_enabled(timeout=15000)
                     expect(guest.locator("#light-name")).to_have_text("Sample lamp")
                     expect(guest.locator("#light-room")).to_have_text("Sample room")
                     cookies = [c for c in guest_context.cookies(mount) if c["name"] == "bs_session"]
@@ -321,7 +321,7 @@ def run() -> None:
 
                     STEP = "pause old address command before dispatch"
                     device.arm = True
-                    guest.locator("#light-on").click()
+                    guest.locator(".light-switch").click()
                     paused = device.paused.wait(5)
                     check(paused and device.pending_id is not None, "old command paused after lease", f"paused={paused}")
                     peers.set(home=peers.b, browser=peers.b)
@@ -343,11 +343,11 @@ def run() -> None:
                     guest.goto(mount + "/guest", wait_until="domcontentloaded")
                     expect(guest.locator("#status")).to_have_text("Access approved", timeout=15000)
                     expect(guest.locator("#light-state")).to_have_text("Off", timeout=15000)
-                    expect(guest.locator("#light-on")).to_be_enabled(timeout=15000)
+                    expect(guest.locator(".light-switch")).to_be_enabled(timeout=15000)
                     after = [c for c in guest_context.cookies(mount) if c["name"] == "bs_session"]
                     check(len(after) == 1 and after[0]["value"] == cookie_value and guest.url == mount + "/guest", "same clean bookmark and cookie", f"cookies={len(after)}")
                     check(len(inbox.messages) == mail_count and len(owner_changes) == owner_count, "no new verification or approval", f"mail={len(inbox.messages)} owner_actions={len(owner_changes)}")
-                    guest.locator("#light-on").click()
+                    guest.locator(".light-switch").click()
                     expect(guest.locator("#light-state")).to_have_text("On", timeout=15000)
                     check(device.commands == 1 and device.is_on, "new home address command", f"commands={device.commands}")
 

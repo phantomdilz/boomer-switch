@@ -32,10 +32,11 @@ let legacyCatalog = false;
 let directCommands = false;
 let automaticUpdates = false;
 let stateGeneration = null;
+let expiredMessage = "";
 class UpdateClock {
   constructor(read, apply, failed) {
     this.read = read; this.apply = apply; this.failed = failed;
-    this.active = false; this.pending = null; this.epoch = 0; this.next = 0; this.delay = 2000;
+    this.active = false; this.pending = null; this.epoch = 0; this.next = 0; this.delay = 1000;
   }
   setActive(active) {
     if (active === this.active) return;
@@ -48,7 +49,7 @@ class UpdateClock {
     try {
       const result = await this.read();
       if (!this.active || current.epoch !== this.epoch) return;
-      this.delay = 2000;
+      this.delay = 1000;
       this.apply(result);
     } catch (error) {
       if (!this.active || current.epoch !== this.epoch) return;
@@ -108,17 +109,17 @@ function syncControls() {
     const wanted = pending ? operation.target : queued?.action;
     const target = wanted === "read" ? null : wanted;
     const known = (light.state === "on" || light.state === "off") && !light.needsRefresh;
-    const fresh = !light.kept && light.confirmedAt !== null && now >= light.confirmedAt && now - light.confirmedAt < (automaticUpdates ? 45000 : 5000);
-    let status = target ? "Turning " + target + "…" : working ? "Checking…" : light.state === "unchecked" ? "Not checked" : "Didn't respond";
-    if (!working && known) {
-      const minutes = Math.floor(Math.max(0, now - light.confirmedAt) / 60000);
-      status = (light.state === "on" ? "On" : "Off") + (fresh ? "" : " · last seen " + (minutes ? minutes + " min ago" : "just now"));
-    }
+    const fresh = !light.kept && light.confirmedAt !== null && now >= light.confirmedAt && now - light.confirmedAt < 120000;
+    // Only a real failure offers "Check again"; a lamp not yet read waits while automatic updates run.
+    const failed = light.needsRefresh || light.state === "unknown" || light.state === "unavailable";
+    const waiting = !failed && light.state === "unchecked" && automaticUpdates;
+    let status = target ? "Turning " + target + "…" : working || waiting ? "Checking…" : light.state === "unchecked" && !failed ? "Not checked" : "Didn't respond";
+    if (!working && known) status = (light.state === "on" ? "On" : "Off") + (fresh ? "" : " · updating…");
     text(light.stateLine, status);
     light.stateLine.dataset.state = working ? "pending" : known && !fresh ? "stale" : light.state;
     light.card.dataset.availability = known ? fresh ? "online" : "stale" : "unknown";
     light.card.setAttribute("aria-busy", String(working));
-    light.toggle.hidden = !known; light.refresh.hidden = known;
+    light.toggle.hidden = !known; light.refresh.hidden = known || waiting;
     light.toggle.disabled = !homeReady || (busy && !operation);
     light.toggle.setAttribute("aria-checked", String(target ? target === "on" : light.state === "on"));
     light.toggle.setAttribute("aria-busy", String(Boolean(target)));
@@ -223,6 +224,10 @@ function showStates(result) {
   for (const item of result.states) {
     const light = lights.get(item.light_id);
     if (operation?.lightId === item.light_id || item.sample !== null && light.reportSample !== null && item.sample < light.reportSample) continue;
+    if (item.availability === "unchecked" && item.last_confirmed && !light.uncertain && light.state !== "on" && light.state !== "off") {
+      light.state = item.last_confirmed.state; light.kept = true; light.confirmedAt = null; light.needsRefresh = false;   // remembered, never confirmed
+      continue;
+    }
     if (light.kept && item.availability === "unchecked") continue;
     if (light.uncertain) {
       if (light.recoveryBarrier === null) light.recoveryBarrier = result.state_time;
@@ -244,6 +249,7 @@ function show(result) {
   connection.hidden = !approved;
   statusLine.textContent = {anonymous: "Open an invitation, or verify an approved email again.", invited: "Enter your name and email.", verify: "Enter the code from your email.", pending: "Waiting for approval", approved: "Access approved", denied: "Access unavailable. Contact the owner."}[result.status] || "Access unavailable.";
   if (result.status === "invalid_invitation") statusLine.textContent = "Invitation unavailable. Open a current invitation.";
+  if (expiredMessage && result.status === "verify") statusLine.textContent = expiredMessage;
   if (!homeReady) {
     const mismatch = approved && result.home_status === "source_mismatch";
     const message = mismatch
@@ -264,10 +270,11 @@ function show(result) {
 }
 async function submit(path, body) {
   if (busy || !entry.canSubmit) return;
-  version += 1; busy = true; enableForms();
+  version += 1; busy = true; expiredMessage = ""; enableForms();
   try { show(await request(path, body)); }
   catch (error) {
     statusLine.textContent = error.message;
+    if (error.code === "code_expired") expiredMessage = error.message;
     if (!error.status || error.status >= 500) { entry.invalidate(); retryAccess.hidden = false; }
   }
   finally { busy = false; enableForms(); syncControls(); }
@@ -321,7 +328,10 @@ async function startOperation(action, lightId, followUp = null) {
     if (operation !== current) return;
     if (accepted.operation_id !== id) throw Error("Result identity is unavailable.");
   } catch (error) {
-    if (operation === current) operationError(error, light);
+    if (operation !== current) return;
+    // 503 on sending: the server stored nothing, so the lamp keeps its state and nothing is resent.
+    if (error.status === 503) { queue.length = 0; operation = null; }
+    else operationError(error, light);
   } finally { busy = false; syncControls(); }
 }
 async function checkOperation() {
@@ -390,4 +400,9 @@ document.addEventListener("visibilitychange", () => {
 });
 retryAccess.addEventListener("click", () => { lastAccess = 0; refresh(); });
 window.addEventListener("house-lights-entry", () => { homeReady = false; clearControls("Checking home access"); lastAccess = 0; enableForms(); refresh(); });
-refresh(); setInterval(refresh, 1000); setInterval(pollOperation, 350); enableForms();
+// The 1 s refresh timer alone drifts to 2 s or more, so the faster timer also drives the updates.
+function fastTick() {
+  void pollOperation();
+  if (automaticUpdates && homeReady && !checking && !document.hidden) void updates.tick();
+}
+refresh(); setInterval(refresh, 1000); setInterval(fastTick, 350); enableForms();

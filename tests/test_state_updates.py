@@ -38,10 +38,10 @@ def test_shared_read_budget_and_room_preference_do_not_starve_catalog(house):
             if target is not None:
                 selected.append((target,clock[0]));report(db,target,clock[0])
                 assert StateUpdates.target(db,current,catalog,set(),clock[0]) is None
-                assert StateUpdates.target(db,current,catalog,set(),clock[0]+1.999) is None
-            clock[0] += 2
+                assert StateUpdates.target(db,current,catalog,set(),clock[0]+.999) is None
+            clock[0] += 1
     assert {target for target,_ in selected} == {item['light_id'] for item in catalog}
-    assert all(after-before >= 2 for (_,before),(_,after) in zip(selected,selected[1:]))
+    assert all(after-before >= 1 for (_,before),(_,after) in zip(selected,selected[1:]))
 
 
 def test_reports_keep_last_confirmation_and_separate_stale_from_failure(house):
@@ -183,7 +183,8 @@ def test_stalled_read_does_not_extend_or_replay_expired_tap(house):
     command = rv.enqueue(raw,env(),{'operation_id':str(uuid.uuid4()),'action':'on'})
     clock[0]+=9
     assert poll(rv,3)['operation'] is None
-    with pytest.raises(AccessDenied):rv.operation(raw,env(),command['operation_id'])
+    # A 9 s gap is inside the display grace, so the expired tap stays readable and was never run.
+    assert rv.operation(raw,env(),command['operation_id'])['status']=='not_started'
     assert poll(rv,4)['operation'] is None
 
 
@@ -194,10 +195,51 @@ def test_automatic_reads_and_reports_need_current_permission_home_and_freshness(
     with pytest.raises(AccessDenied):automatic(rv,raw,HTTP_X_FORWARDED_FOR='synthetic')
     with pytest.raises(AccessDenied):automatic(rv,raw,['not-selected'])
     clock[0]+=7
+    automatic(rv,raw);rv.display_state(raw,env())   # read-only display and automatic reads get the grace
+    clock[0]+=rv.GRACE
     with pytest.raises(HomeUnavailable):automatic(rv,raw)
     poll(rv,2);store.operator('revoke','guest@example.invalid')
     with pytest.raises(AccessDenied):automatic(rv,raw)
     with pytest.raises(AccessDenied):rv.display_state(raw,env())
+
+
+def test_state_is_remembered_across_a_new_generation_for_display_only(house):
+    rv, store, raw, clock = prepare(house)
+    rv.enqueue(raw,env(),{'operation_id':str(uuid.uuid4()),'action':'read'})
+    finish(rv,poll(rv,2)['operation'],2,state='on')
+    clock[0] += 20
+    rv.access(raw,env())
+    assert poll(rv,3)['generation']==2
+    item, = rv.display_state(raw,env())['states']
+    assert item['availability']=='unchecked' and item['state']=='unavailable' and item['age_ms'] is None and item['sample'] is None
+    assert item['last_confirmed']=={'state':'on','age_ms':20000}
+
+
+def test_gap_under_grace_keeps_generation_but_commands_stay_strict(house):
+    rv, store, raw, clock = prepare(house)
+    first = rv.display_state(raw,env())['state_generation']
+    rv.enqueue(raw,env(),{'operation_id':str(uuid.uuid4()),'action':'on'})
+    assignment = poll(rv,2)['operation']
+    clock[0] += 7
+    assert rv.machine(env(),'/home/authorize',bound(assignment,2))['allowed'] is False
+    with pytest.raises(HomeUnavailable):rv.enqueue(raw,env(),{'operation_id':str(uuid.uuid4()),'action':'read'})
+    assert rv.access_status(raw,env())=='ready'
+    automatic(rv,raw)
+    assert rv.display_state(raw,env())['state_generation']==first
+    assert poll(rv,3)['generation']==first
+    clock[0] += rv.GRACE
+    assert poll(rv,4)['generation']==first+1
+
+
+def test_failed_lamp_waits_sixty_seconds_while_others_are_read(house):
+    _, store, _, clock = prepare(house)
+    catalog = [{'light_id':'broken-lamp'},{'light_id':'working-lamp'}]
+    with store._transaction() as db:
+        current = db.execute('SELECT * FROM home_connection').fetchone()
+        report(db,'broken-lamp',clock[0],status='unknown',state='unavailable')
+        report(db,'working-lamp',clock[0])
+        assert [StateUpdates.target(db,current,catalog,set(),clock[0]+gap) for gap in (10,30,59)]==['working-lamp']*3
+        assert StateUpdates.target(db,current,catalog,set(),clock[0]+60)=='broken-lamp'
 
 
 def test_compaction_preserves_bounded_read_facts_and_scrubs_personal_fields(house):

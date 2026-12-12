@@ -28,6 +28,7 @@ def identifier(value):
 class HomeRendezvous:
     FRESH = 6
     TTL = 8
+    GRACE = FRESH + TTL   # display and read-only limit; commands keep the strict FRESH
 
     def __init__(self, store, service_key, *, idle_poll_seconds=15):
         validate_service_key(service_key)
@@ -92,11 +93,11 @@ class HomeRendezvous:
         guest = db.execute('SELECT * FROM guests WHERE email=?', (session['email'],)).fetchone() if session else None
         return self.store._active(guest) and bool(guest['email_verified'])
 
-    def _current(self, db, peer):
+    def _current(self, db, peer, grace=False):
         current = db.execute('SELECT * FROM home_connection WHERE id=1').fetchone()
         if current is not None and current['peer'] != peer:
             raise AccessDenied("Connect through the home internet connection.")
-        if current is None or not current['valid'] or not current['active'] or not 0 <= self.store.clock()-current['seen'] < self.FRESH:
+        if current is None or not current['valid'] or not current['active'] or not 0 <= self.store.clock()-current['seen'] < (self.GRACE if grace else self.FRESH):
             raise HomeUnavailable("Waiting for the home connection. This can take up to 60 seconds.")
         return current
 
@@ -134,10 +135,10 @@ class HomeRendezvous:
                 return "unavailable"
             age = self.store.clock() - current['seen']
             # This observation explains access. It grants no device authority.
-            observation_limit = self.FRESH if current["active"] else self.idle + self.FRESH
+            observation_limit = self.GRACE if current["active"] else self.idle + self.GRACE
             if current['peer'] != peer and 0 <= age < observation_limit:
                 return "source_mismatch"
-            if current['peer'] == peer and current['active'] and 0 <= age < self.FRESH:
+            if current['peer'] == peer and current['active'] and 0 <= age < self.GRACE:
                 return "ready"
             return "unavailable"
 
@@ -149,12 +150,12 @@ class HomeRendezvous:
     def display_lights(self, raw, environ):
         peer = self._guest_peer(raw, environ)
         with self.store._transaction() as db:
-            return self._catalog(self._guest(db, raw, peer))
+            return self._catalog(self._guest(db, raw, peer, True))
 
     def display_state(self, raw, environ):
         peer = self._guest_peer(raw, environ)
         with self.store._transaction() as db:
-            current = self._guest(db, raw, peer)
+            current = self._guest(db, raw, peer, True)
             catalog = self._catalog(current)
             return {'lights':catalog, 'state_generation':current['generation'], 'state_time':self.store.clock(),
                     'states':StateUpdates.snapshots(db,current,catalog,self.store.clock()),
@@ -166,11 +167,11 @@ class HomeRendezvous:
             raise HomeUnavailable("Use the selected light catalog.")
         return values[0]
 
-    def _guest(self, db, raw, peer):
+    def _guest(self, db, raw, peer, grace=False):
         self._observe_guest(db,raw,peer)
         if not self._approved(db, _digest(raw)):
             raise AccessDenied("Current website permission is unavailable.")
-        return self._current(db, peer)
+        return self._current(db, peer, grace)
 
     def _compact(self, db):
         cutoff = self.store.clock()-60
@@ -221,7 +222,7 @@ class HomeRendezvous:
         operation_id, peer = identifier(body['operation_id']), self._guest_peer(raw,environ)
         now = self.store.clock()
         with self.store._transaction() as db:
-            current = self._guest(db,raw,peer)
+            current = self._guest(db,raw,peer,True)
             catalog = self._catalog(current)
             if not set(body['preferred']) <= {item['light_id'] for item in catalog}:
                 raise AccessDenied('Select an allowed light.')
@@ -241,7 +242,7 @@ class HomeRendezvous:
     def operation(self, raw, environ, operation_id):
         operation_id, peer = identifier(operation_id), self._guest_peer(raw,environ)
         with self.store._transaction() as db:
-            current = self._guest(db, raw, peer)
+            current = self._guest(db, raw, peer, True)
             row = db.execute('SELECT * FROM home_operations WHERE id=? AND session=?', (operation_id,_digest(raw))).fetchone()
             if row is None or row['generation'] != current['generation']:
                 raise AccessDenied("Operation unavailable. Refresh the current state.")
@@ -251,7 +252,7 @@ class HomeRendezvous:
         status, state = row['status'], 'unavailable'
         if row['invalidated']:
             status = 'unknown' if row['status']=='authorized' or row['outcome'] else 'not_started'
-        elif row['outcome'] and self.store.clock()-row['created'] >= self.FRESH:
+        elif row['outcome'] and self.store.clock()-row['created'] >= self.TTL:
             status = 'unknown'
         elif row['outcome']:
             result = json.loads(row['outcome'])
@@ -347,7 +348,7 @@ class HomeRendezvous:
             self._compact(db)
             operation = db.execute('SELECT * FROM home_operations WHERE id=?', (current['last_operation'],)).fetchone()
         else:
-            generation = current['generation'] + int(current['peer'] != peer or (current['valid'] and current['seen']+self.FRESH <= now) or current['light'] != encoded or current['catalog_revision'] != revision) if current else 1
+            generation = current['generation'] + int(current['peer'] != peer or (current['valid'] and current['seen']+self.GRACE <= now) or current['light'] != encoded or current['catalog_revision'] != revision) if current else 1
             db.execute('INSERT OR REPLACE INTO home_connection(id,agent,sequence,request_id,peer,generation,seen,last_operation,valid,active,light,catalog_revision) VALUES (1,?,?,?,?,?,?,NULL,1,0,?,?)',
                        (body['agent_id'],body['sequence'],body['request_id'],peer,generation,now,encoded,revision))
             self._compact(db)
@@ -383,4 +384,6 @@ class HomeRendezvous:
             if outcome['status']=='confirmed' and row['status'] != 'authorized':
                 raise OperationConflict("The operation never received dispatch authority.")
             db.execute("UPDATE home_operations SET outcome=?,status='completed',completed=? WHERE id=?", (encoded,self.store.clock(),row['id']))
+            if outcome['status']=='confirmed' and row['light_id']:
+                db.execute('INSERT OR REPLACE INTO home_last_state VALUES (?,?,?)', (row['light_id'],outcome['state'],row['created']))
         return {'accepted':True,'request_id':body['request_id'],'operation_id':row['id']}

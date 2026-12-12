@@ -5,9 +5,9 @@ A mobile-friendly web page lets invited guests turn household lights on and off 
 Guests must use the home's current internet egress and a verified, approved website session.
 They can use a bookmark on return visits without a vendor app, VPN client, shared credentials, or a physical switch.
 
-The guest page groups lights by room with names a visitor recognizes. Each light has large On and Off controls. The page shows the state reported by the device and displays **Unavailable** when it cannot confirm that state.
+The guest page groups lights by room with names a visitor recognizes. Each light has one large switch button. The page shows the state reported by the device and displays **Didn't respond** when a light does not answer.
 While an approved guest uses the home connection and keeps the page visible, states update automatically through one shared read queue.
-The last confirmed On or Off stays visible with its age. Reports older than 45 seconds are marked stale.
+The last confirmed On or Off stays visible, marked "updating…" until it is confirmed again or once it is 2 minutes old.
 A full pass can take a minute or more. A tap or explicit refresh takes priority over an unleased automatic read.
 
 ## Guest registration and access
@@ -37,7 +37,7 @@ Each command must fail closed if either check fails or cannot confirm access.
 - A single home agent makes authenticated outbound polls. There is no inbound home service, callback, guest app, or tunnel requirement. Guest-network isolation stays enabled.
 - The website learns the current home internet address from the direct server-observed source of an authenticated poll.
 - The website replaces that source after an ISP address change. Existing approvals and bookmarks remain valid.
-- A source change or freshness gap invalidates old operation generations. Offline taps never replay after reconnect.
+- A source change or a gap of 14 seconds or more invalidates old operation generations. A tap never runs after its 8-second lifetime.
 - This IPv4 pilot requires a validated IPv4-only application origin. It rejects IPv6 sources and never infers a shared IPv6 prefix.
 - Shared internet egress includes home Wi-Fi, wired clients, and a VPN that exits through the house.
 - A cellular or other remote connection fails closed, even with current owner approval.
