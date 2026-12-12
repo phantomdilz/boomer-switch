@@ -10,7 +10,7 @@ from urllib.parse import urlencode, urlsplit
 
 from .people import OwnerPrincipal, PeopleApplication, owner_cookie, INVITATION_PATHS
 from .owner_invitation import OwnerInvitationCards
-from .registration import AccessDenied, InvalidInvitation, StalePerson, _digest
+from .registration import AccessDenied, CodeExpired, InvalidInvitation, StalePerson, _digest
 from .website_mail import MailUnavailable
 from .home_rendezvous import HomeUnavailable, OperationConflict
 from .configuration import POLL_BYTES
@@ -240,6 +240,8 @@ class WebsiteApplication:
                 status, payload = "403 Forbidden", {"error": str(error), "code": "invitation_unavailable"}
         except AccessDenied as error:
             status, payload = "403 Forbidden", {"error": str(error)}
+            if isinstance(error, CodeExpired):
+                payload["code"] = "code_expired"
         except HomeUnavailable as error:
             status, payload = "503 Service Unavailable", {"error": str(error)}
         except MailUnavailable as error:

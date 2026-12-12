@@ -16,8 +16,13 @@ def private_command(command):
 
 
 def exact_private_reply(command, data, expected, *, timeout=2):
+    return private_reply_failure(command, data, expected, timeout=timeout) is None
+
+
+def private_reply_failure(command, data, expected, *, timeout=2):
+    """Return None on the exact reply, else (category, exit code or None)."""
     if not isinstance(data, bytes) or len(data)>4096:
-        return False
+        return 'error', None
     limit=len(expected)+1
     try:
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -29,7 +34,7 @@ def exact_private_reply(command, data, expected, *, timeout=2):
             while len(output) < limit:
                 remaining = deadline-time.monotonic()
                 if remaining <= 0:
-                    return False
+                    return 'timeout', None
                 if os.name == 'nt':
                     import ctypes
                     import msvcrt
@@ -41,21 +46,23 @@ def exact_private_reply(command, data, expected, *, timeout=2):
                     if not peek(msvcrt.get_osfhandle(process.stdout.fileno()), None, 0, None, ctypes.byref(available), None):
                         if ctypes.get_last_error() == 109:
                             break
-                        return False
+                        return 'error', None
                     if not available.value:
                         time.sleep(min(0.01, remaining))
                         continue
                     length = min(available.value, limit-len(output))
                 else:
                     if not select.select([process.stdout], [], [], remaining)[0]:
-                        return False
+                        return 'timeout', None
                     length = limit-len(output)
                 chunk = os.read(process.stdout.fileno(), length)
                 if not chunk:
                     break
                 output += chunk
             process.wait(timeout=max(0.001, deadline-time.monotonic()))
-            return process.returncode == 0 and output == expected
+            if process.returncode != 0:
+                return 'exit', process.returncode
+            return None if output == expected else ('unexpected_reply', 0)
         finally:
             if process.poll() is None:
                 process.kill()
@@ -63,5 +70,7 @@ def exact_private_reply(command, data, expected, *, timeout=2):
             for pipe in (process.stdin, process.stdout):
                 if pipe is not None:
                     pipe.close()
+    except subprocess.TimeoutExpired:
+        return 'timeout', None
     except Exception:
-        return False
+        return 'error', None

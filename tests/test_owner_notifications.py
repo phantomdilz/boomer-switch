@@ -175,6 +175,78 @@ def test_ambiguous_notice_failure_keeps_pending_and_never_retries_or_emails_owne
         assert db.execute("SELECT state FROM mail_delivery ORDER BY id DESC LIMIT 1").fetchone()[0]=='unknown'
 
 
+HELPER = """import pathlib, sys
+folder, data = pathlib.Path(sys.argv[1]), sys.stdin.read()
+with open(folder / 'payloads', 'a') as log:
+    log.write(data + '\\n')
+if (folder / 'ok').exists():
+    sys.stdout.write('SENT')
+else:
+    sys.exit(1)
+"""
+WARNING = "import sys; sys.stdin.read(); sys.stderr.write('Version warning: Imagick ...'); "
+
+
+def fake_helper_site(tmp_path, command=None):
+    from boomer_switch.owner_notifications import OwnerNotifications
+    from boomer_switch.registration import RegistrationStore
+    from boomer_switch.website_mail import WebsiteMail
+    helper = tmp_path / 'helper.py'
+    helper.write_text(HELPER)
+    class Transport:
+        def send(self, message): pass
+    now = [1000.0]
+    store = RegistrationStore(tmp_path / 'state', clock=lambda: now[0], mode='production')
+    notifier = OwnerNotifications(store, command or [sys.executable, str(helper), str(tmp_path)], KEY, 'https://site.invalid/people')
+    mail = WebsiteMail(store, Transport(), 'sender@example.invalid', owner_notifications=notifier)
+    def verify():
+        now[0] += 31
+        raw = store.browser(store.invitation()['token'])
+        store.start(raw, 'Guest', 'guest@example.invalid')
+        code = store.mailbox('guest@example.invalid')['messages'][-1]['code']
+        mail.deliver()
+        store.verify(raw, code)
+        mail.deliver()
+        return raw
+    return store, verify
+
+
+def approve_links(tmp_path):
+    return [json.loads(line)['approve'] for line in (tmp_path / 'payloads').read_text().splitlines()]
+
+
+def test_pending_guest_verifying_again_resends_unknown_notice_with_same_links(tmp_path):
+    store, verify = fake_helper_site(tmp_path)
+    verify()
+    (tmp_path / 'ok').touch()
+    verify()
+    first, second = approve_links(tmp_path)
+    assert first == second
+
+
+def test_sent_notice_is_not_sent_again(tmp_path):
+    store, verify = fake_helper_site(tmp_path)
+    (tmp_path / 'ok').touch()
+    verify()
+    verify()
+    assert len(approve_links(tmp_path)) == 1
+
+
+def test_failed_helper_logs_only_category_and_exit_code(tmp_path):
+    store, verify = fake_helper_site(tmp_path, [sys.executable, '-c', WARNING + 'sys.exit(1)'])
+    raw = verify()
+    text = (tmp_path / 'state' / 'owner-notice-failures.log').read_text()
+    assert 'reason=exit exit=1' in text and len(text.splitlines()) == 1
+    assert 'Imagick' not in text and 'Guest' not in text and 'example.invalid' not in text
+    assert store.status(raw) == 'pending'
+
+
+def test_helper_warning_on_stderr_with_exact_reply_is_success_and_logs_nothing(tmp_path):
+    store, verify = fake_helper_site(tmp_path, [sys.executable, '-c', WARNING + "sys.stdout.write('SENT')"])
+    verify()
+    assert not (tmp_path / 'state' / 'owner-notice-failures.log').exists()
+
+
 def php_run(php, tmp_path, body):
     script=tmp_path/'script.php';script.write_text(body,encoding='utf-8')
     result=subprocess.run([str(php),'-n',str(script)],capture_output=True,timeout=10)

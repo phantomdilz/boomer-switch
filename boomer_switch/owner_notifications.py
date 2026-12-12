@@ -1,14 +1,16 @@
 """Send owner notices and apply narrowly scoped, revision-bound decisions."""
 
+from datetime import datetime, timezone
 import hmac
 import base64
 import hashlib
 import json
+import os
 import re
 import secrets
 
 from .configuration import service_key
-from .private_process import exact_private_reply, private_command
+from .private_process import private_command, private_reply_failure
 from .registration import AccessDenied, StalePerson
 
 
@@ -45,7 +47,16 @@ class OwnerNotifications:
         return data+':'+signature
 
     def send(self, payload):
-        if not exact_private_reply(self.command, json.dumps(payload).encode(), b'SENT', timeout=5):
+        failure = private_reply_failure(self.command, json.dumps(payload).encode(), b'SENT', timeout=5)
+        if failure is not None:
+            # Log only a fixed category and exit code, never helper output or guest details.
+            line = f"{datetime.now(timezone.utc).isoformat()} reason={failure[0]} exit={'none' if failure[1] is None else failure[1]}\n"
+            try:
+                fd = os.open(self.store.path.parent / 'owner-notice-failures.log', os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+                with os.fdopen(fd, 'a') as log:
+                    log.write(line)
+            except OSError:
+                pass
             raise RuntimeError("Owner notification is unconfirmed. Review People.")
 
     def authorize(self, environ):
