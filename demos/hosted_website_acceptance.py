@@ -309,7 +309,7 @@ def run() -> None:
                     row.locator('[data-action="approve"]').click()
                     expect(row).to_have_attribute("data-status", "approved", timeout=15000)
                     guest.bring_to_front()
-                    expect(guest.locator("#status")).to_have_text("Access approved", timeout=15000)
+                    expect(guest.locator("#status")).to_have_text("You're signed in.", timeout=15000)
                     expect(guest.locator("#light-state")).to_have_text("Off", timeout=15000)
                     expect(guest.locator(".light-switch")).to_be_enabled(timeout=15000)
                     expect(guest.locator("#light-name")).to_have_text("Sample lamp")
@@ -341,7 +341,7 @@ def run() -> None:
 
                     STEP = "bookmark at new home address"
                     guest.goto(mount + "/guest", wait_until="domcontentloaded")
-                    expect(guest.locator("#status")).to_have_text("Access approved", timeout=15000)
+                    expect(guest.locator("#status")).to_have_text("You're signed in.", timeout=15000)
                     expect(guest.locator("#light-state")).to_have_text("Off", timeout=15000)
                     expect(guest.locator(".light-switch")).to_be_enabled(timeout=15000)
                     after = [c for c in guest_context.cookies(mount) if c["name"] == "bs_session"]

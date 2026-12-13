@@ -309,7 +309,7 @@ def run():
                         store.operator("approve", full_email)
                         full_page.goto(mount + "/guest", wait_until="domcontentloaded")
                         status = full_page.locator("#registration-status" if kind == "demo" else "#status")
-                        expect(status).to_contain_text("Access approved", timeout=15000)
+                        expect(status).to_contain_text("Access approved" if kind == "demo" else "You're signed in.", timeout=15000)
                         approved_cookie = [c for c in full_context.cookies(mount) if c["name"] == "bs_session"]
                         check(len(approved_cookie) == 1, f"{kind} approved cookie", f"count={len(approved_cookie)}")
                         store.rotate()
@@ -335,7 +335,7 @@ def run():
                         check(denied.value.status == 403, STEP, "HTTP=403")
                         check(count_mail() == before, f"{kind} approved retired link no mail", "new=0")
                         full_page.goto(mount + "/guest", wait_until="domcontentloaded")
-                        expect(status).to_contain_text("Access approved", timeout=15000)
+                        expect(status).to_contain_text("Access approved" if kind == "demo" else "You're signed in.", timeout=15000)
                         after = [c for c in full_context.cookies(mount) if c["name"] == "bs_session"]
                         check(len(after) == 1 and after[0]["value"] == approved_cookie[0]["value"], f"{kind} approved session preserved", f"cookies={len(after)}")
                         full_context.close()

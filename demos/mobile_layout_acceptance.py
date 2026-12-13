@@ -136,7 +136,7 @@ def run(output):
                 page.reload()
                 alert = page.locator("#connection")
                 expect(alert).to_have_attribute("role", "alert")
-                expect(alert).to_contain_text("Connect to the home Wi-Fi")
+                expect(alert).to_contain_text("You don't seem to be on the home Wi-Fi.")
                 assert alert.evaluate("e => getComputedStyle(e).color") == "rgb(161, 27, 27)"
                 expect(page.locator("#controls")).to_be_hidden()
                 geometry(page)
@@ -145,7 +145,7 @@ def run(output):
                 page.wait_for_timeout(3200)
                 expect(alert).to_have_attribute("role", "alert")
                 state["home"] = "unavailable"
-                expect(alert).to_contain_text("home connection is unavailable", timeout=6000)
+                expect(alert).to_contain_text("Connecting to the lights…", timeout=6000)
                 expect(alert).to_have_attribute("role", "status")
                 state["home"] = "ready"
                 # A singleton without automatic updates starts as "Not checked" with only "Check again".
