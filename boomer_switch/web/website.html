@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>House Lights access</title><link rel="stylesheet" href="style.css"><script src="entry.js" defer></script><script src="website.js" defer></script></head>
-<body><main><h1>House Lights</h1><p id="status" role="status">Checking access</p>
+<body><main><h1>House Lights</h1><p id="status" role="status">Loading House Lights…</p>
 <button id="retry-access" type="button" hidden>Try access again</button>
 <p id="entry-recovery" hidden>Keep this page open. If you reload, reopen the invitation.</p>
 <form id="details" hidden><fieldset disabled><label for="name">Name</label><input id="name" autocomplete="name" maxlength="80" required>
@@ -11,4 +11,4 @@
 <section id="controls" hidden aria-label="Light controls">
 <label id="room-navigation" hidden>Jump to room<select id="room-picker"></select></label>
 <div id="rooms"></div></section>
-<p>Use the home internet connection. This IPv4 pilot cannot distinguish home Wi-Fi, wired connections, or a home VPN.</p></main></body></html>
+<p>The lights only work from the home internet connection.</p></main></body></html>

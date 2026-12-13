@@ -133,7 +133,7 @@ def run(output, template=None, check_card=False):
                                             'httpOnly': True, 'secure': True}])
                 bookmark = guest_context.new_page()
                 bookmark.goto(ORIGIN + MOUNT + '/guest')
-                expect(bookmark.locator('#status')).to_have_text('Access approved')
+                expect(bookmark.locator('#status')).to_have_text("You're signed in.")
                 context = browser.new_context(viewport={'width': width, 'height': 740})
                 context.route('**/*', fixture.route)
                 context.add_cookies([{'name': 'fixture_owner', 'value': 'synthetic', 'url': ORIGIN, 'httpOnly': True, 'secure': True}])
@@ -178,7 +178,7 @@ def run(output, template=None, check_card=False):
                 assert fixture.store.status(approved) == 'approved'
                 assert len(fixture.inbox.messages) == mail_count
                 bookmark.reload()
-                expect(bookmark.locator('#status')).to_have_text('Access approved')
+                expect(bookmark.locator('#status')).to_have_text("You're signed in.")
                 assert next(c['value'] for c in guest_context.cookies() if c['name'] == 'bs_session') == approved
                 guest_context.close()
                 geometry(page)

@@ -247,14 +247,14 @@ function show(result) {
   details.hidden = !["anonymous", "invited"].includes(result.status);
   verification.hidden = result.status !== "verify";
   connection.hidden = !approved;
-  statusLine.textContent = {anonymous: "Open an invitation, or verify an approved email again.", invited: "Enter your name and email.", verify: "Enter the code from your email.", pending: "Waiting for approval", approved: "Access approved", denied: "Access unavailable. Contact the owner."}[result.status] || "Access unavailable.";
+  statusLine.textContent = {anonymous: "Open an invitation, or verify an approved email again.", invited: "Enter your name and email.", verify: "Enter the code from your email.", pending: "Waiting for approval", approved: "You're signed in.", denied: "Access unavailable. Contact the owner."}[result.status] || "Access unavailable.";
   if (result.status === "invalid_invitation") statusLine.textContent = "Invitation unavailable. Open a current invitation.";
   if (expiredMessage && result.status === "verify") statusLine.textContent = expiredMessage;
   if (!homeReady) {
     const mismatch = approved && result.home_status === "source_mismatch";
     const message = mismatch
-      ? "Error: This connection differs from the last reported home connection. Connect to the home Wi-Fi, then refresh this page."
-      : "The home connection is unavailable. Wait and refresh this page. This can take up to 60 seconds.";
+      ? "You don't seem to be on the home Wi-Fi. Connect to it, then refresh this page."
+      : "Connecting to the lights… This can take up to a minute. You don't need to refresh. Still waiting after that? Let your host know.";
     if (approved && !mismatch) suspend(message);
     else { clearControls(message); connectionMessage(message, mismatch); }
   } else {
@@ -396,10 +396,10 @@ async function pollOperation() {
   try { await checkOperation(); } finally { looking = false; }
 }
 document.addEventListener("visibilitychange", () => {
-  homeReady = false; suspend("Checking home access"); lastAccess = 0; refresh();
+  homeReady = false; suspend("Loading House Lights…"); lastAccess = 0; refresh();
 });
 retryAccess.addEventListener("click", () => { lastAccess = 0; refresh(); });
-window.addEventListener("house-lights-entry", () => { homeReady = false; clearControls("Checking home access"); lastAccess = 0; enableForms(); refresh(); });
+window.addEventListener("house-lights-entry", () => { homeReady = false; clearControls("Loading House Lights…"); lastAccess = 0; enableForms(); refresh(); });
 // The 1 s refresh timer alone drifts to 2 s or more, so the faster timer also drives the updates.
 function fastTick() {
   void pollOperation();

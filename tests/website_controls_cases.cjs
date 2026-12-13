@@ -409,6 +409,14 @@ test("an expired code message stays through access checks until a new code is re
   element(f,"#resend").listeners.click[0]();await f.tick(0);
   assert.equal(status.textContent,"Enter the code from your email.");
 });
+test("the connecting and not-on-home-internet messages use the approved wording",async()=>{
+  const f=await fixture({status:"approved",home_ready:false,home_status:"waiting"});
+  assert.equal(element(f,"#status").textContent,"You're signed in.");assert.equal(element(f,"#connection").attributes.role,"status");
+  assert.equal(element(f,"#connection").textContent,"Connecting to the lights… This can take up to a minute. You don't need to refresh. Still waiting after that? Let your host know.");
+  const m=await fixture({status:"approved",home_ready:false,home_status:"source_mismatch"});
+  assert.equal(element(m,"#connection").textContent,"You don't seem to be on the home Wi-Fi. Connect to it, then refresh this page.");
+  assert.equal(element(m,"#connection").attributes.role,"alert");assert.equal(element(m,"#connection").dataset.level,"error");
+});
 test("401 and 403 remove the rows, other access failures keep them",async()=>{
   for(const [status,path,automatic,rows] of [[401,"api/access",false,0],[403,"api/access",false,0],[401,"api/lights",true,0],[403,"api/lights",true,0],[500,"api/access",false,2]]) {
     const f=await fixture(undefined,automatic);assert.equal(rowsOf(f).length,2);
