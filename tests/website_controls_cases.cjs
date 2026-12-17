@@ -356,13 +356,20 @@ test("a last lookup that runs out of time keeps the other lamp's queued tap",asy
   await f.tick();assert.equal(text(f,"desk"),"Didn't respond");
   assert.deepEqual(actions(f).slice(2),[["on","desk"],["on","window"]]);
 });
-test("a tap the server refuses with 503 leaves the lamp as it was and is not resent",async()=>{
-  const f=await fixture({status:"approved",home_ready:true,lights:catalog,direct_commands:true});
-  await known(f,"desk");const before=f.requests.filter(r=>r.path==="api/lights").length;
+test("a tap refused with 503 shows a message, keeps the lamp state and is not resent",async()=>{
+  const f=await fixture({status:"approved",home_ready:true,lights:catalog,direct_commands:true},true);
+  const tapRequests=()=>f.requests.filter(r=>r.path==="api/lights"&&!r.body.background).length;
+  await known(f,"desk");const before=tapRequests();
   f.failStatus=503;f.failPath="api/lights";await f.light("desk").toggle.click();
+  const message=element(f,"#connection");
+  assert.equal(message.hidden,false);
+  assert.equal(message.textContent,"Home is busy. Tap again.");
   assert.equal(text(f,"desk"),"Off");assert.equal(f.light("desk").toggle.hidden,false);assert.equal(f.light("desk").toggle.disabled,false);
-  for(let i=0;i<3;i++)await f.tick();
-  assert.equal(f.requests.filter(r=>r.path==="api/lights").length,before+1);
+  assert.equal(message.dataset.level,"reconnecting");
+  f.failStatus=0;const updatesBefore=f.autoPosts.length;
+  await f.tick(3);assert.ok(f.autoPosts.length>updatesBefore);assert.equal(message.hidden,false);
+  await f.tick();assert.equal(message.hidden,true);
+  assert.equal(tapRequests(),before+1);
 });
 test("queued taps are dropped on disconnect and on page hidden",async()=>{
   for(const how of ["disconnect","hidden"]) {

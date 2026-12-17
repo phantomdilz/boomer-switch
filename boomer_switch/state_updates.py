@@ -90,7 +90,17 @@ class StateUpdates:
         attempts = {row['light_id']: row['attempt'] for row in db.execute(
             "SELECT light_id,MAX(created) AS attempt FROM (SELECT light_id,created FROM home_operations WHERE generation=? AND created>=? UNION ALL SELECT light_id,created FROM home_operations WHERE generation=? AND action='read' AND created<?) WHERE light_id IS NOT NULL GROUP BY light_id",
             (current['generation'],now-60,current['generation'],now-60))}
-        failed = {item['light_id'] for item in cls.snapshots(db, current, catalog, now) if item['availability'] in ('unknown', 'unavailable')}
+        latest = {}
+        for row in cls.rows(db, current['generation'], catalog):
+            if row['outcome'] is None and row['expires'] > now and (row['action']=='read' or row['status']=='queued'):
+                continue
+            latest.setdefault(row['light_id'], row)
+        failed = set()
+        for target, row in latest.items():
+            if row['outcome'] is not None:
+                outcome = json.loads(row['outcome'])
+                if outcome['status'] != 'confirmed' or outcome['state'] not in ('on', 'off') or not 0 <= now-row['created'] < math.inf:
+                    failed.add(target)
         eligible = [item['light_id'] for item in catalog
                     if item['light_id'] not in attempts
                     or now-attempts[item['light_id']] >= (cls.FAILED_INTERVAL if item['light_id'] in failed else cls.TARGET_INTERVAL)]

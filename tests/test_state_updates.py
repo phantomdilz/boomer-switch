@@ -242,6 +242,19 @@ def test_failed_lamp_waits_sixty_seconds_while_others_are_read(house):
         assert StateUpdates.target(db,current,catalog,set(),clock[0]+60)=='broken-lamp'
 
 
+def test_expired_unsent_tap_uses_normal_recheck_interval(house):
+    _, store, _, clock = prepare(house)
+    catalog = [{'light_id':'selected-lamp'}]
+    with store._transaction() as db:
+        current = db.execute('SELECT * FROM home_connection').fetchone()
+        command = report(db,'selected-lamp',clock[0],background=0)
+        db.execute("UPDATE home_operations SET action='on',status='queued',outcome=NULL,completed=NULL WHERE id=?", (command,))
+        assert StateUpdates.target(db,current,catalog,set(),clock[0]+9) is None
+        assert StateUpdates.target(db,current,catalog,set(),clock[0]+10)=='selected-lamp'
+        value, = StateUpdates.snapshots(db,current,catalog,clock[0]+10)
+        assert value['state']=='unavailable' and value['availability']=='unavailable'
+
+
 def test_compaction_preserves_bounded_read_facts_and_scrubs_personal_fields(house):
     rv, store, raw, clock = prepare(house)
     with store._transaction() as db:
