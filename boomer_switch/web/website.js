@@ -24,6 +24,8 @@ let busy = false;
 let checking = false;
 let approved = false;
 let homeReady = false;
+let connected = false;
+let preview = false;
 let operation = null;
 let version = 0;
 let lastAccess = 0;
@@ -111,18 +113,19 @@ function syncControls() {
     const working = pending || queued !== undefined;
     const wanted = pending ? operation.target : queued?.action;
     const target = wanted === "read" ? null : wanted;
-    const known = (light.state === "on" || light.state === "off") && !light.needsRefresh;
+    const known = (light.state === "on" || light.state === "off") && (preview || !light.needsRefresh);
     const fresh = !light.kept && light.confirmedAt !== null && now >= light.confirmedAt && now - light.confirmedAt < 120000;
     // Only a real failure offers "Check again"; a lamp not yet read waits while automatic updates run.
     const failed = light.needsRefresh || light.state === "unknown" || light.state === "unavailable";
     const waiting = !failed && light.state === "unchecked" && automaticUpdates;
     let status = target ? "Turning " + target + "…" : working || waiting ? "Checking…" : light.state === "unchecked" && !failed ? "Not checked" : "Didn't respond";
     if (!working && known) status = (light.state === "on" ? "On" : "Off") + (fresh ? "" : " · updating…");
+    if (preview && !known) status = "updating…";
     text(light.stateLine, status);
     light.stateLine.dataset.state = working ? "pending" : known && !fresh ? "stale" : light.state;
     light.card.dataset.availability = known ? fresh ? "online" : "stale" : "unknown";
     light.card.setAttribute("aria-busy", String(working));
-    light.toggle.hidden = !known; light.refresh.hidden = known || waiting;
+    light.toggle.hidden = !known; light.refresh.hidden = preview || known || waiting;
     light.toggle.disabled = !homeReady || (busy && !operation);
     light.toggle.setAttribute("aria-checked", String(target ? target === "on" : light.state === "on"));
     light.toggle.setAttribute("aria-busy", String(Boolean(target)));
@@ -134,11 +137,13 @@ function suspend(message) {
   if (!lights.size) { clearControls(message); return; }
   updates.setActive(false); version += 1; queue.length = 0;
   if (operation) finishUnavailable(lights.get(operation.lightId), "unknown");
-  connection.hidden = false; connectionMessage("Reconnecting…"); connection.dataset.level = "reconnecting";
+  connection.hidden = false;
+  if (connected) { connectionMessage("Reconnecting…"); connection.dataset.level = "reconnecting"; }
   syncControls();
 }
 function clearControls(message) {
   updates.setActive(false); automaticUpdates = false; stateGeneration = null;
+  connected = false; preview = false;
   version += 1;
   operation = null; queue.length = 0; statusLine.hidden = false;
   controls.hidden = true;
@@ -258,9 +263,25 @@ function show(result) {
     const message = mismatch
       ? "You don't seem to be on the home Wi-Fi. Connect to it, then refresh this page."
       : "Connecting to the lights… This can take up to a minute. You don't need to refresh. Still waiting after that? Let your host know.";
-    if (approved && !mismatch) suspend(message);
+    if (approved && !mismatch && result.remembered_lights) {
+      preview = true;
+      if (lights.size) suspend(message);
+      if (!connected) connectionMessage(message);
+      renderCatalog(catalog({lights: result.remembered_lights}), false);
+      for (const item of result.remembered_lights) {
+        const light = lights.get(item.light_id);
+        light.state = item.remembered_state ?? "unchecked";
+        light.kept = item.remembered_state !== null;
+        light.confirmedAt = null;
+      }
+      controls.hidden = false;
+      syncControls();
+    } else if (approved && !mismatch && connected && !preview) {
+      suspend(message);
+    }
     else { clearControls(message); connectionMessage(message, mismatch); }
   } else {
+    connected = true; preview = false;
     renderCatalog(catalog(result), !Object.hasOwn(result, "lights"));
     automaticUpdates = result.automatic_updates === true;
     if (automaticUpdates) showStates(result);
@@ -391,7 +412,7 @@ async function refresh() {
   } catch (error) {
     if (started !== version) return;
     entry.invalidate(); homeReady = false; connection.hidden = false;
-    if (gone(error) || !lights.size) {
+    if (gone(error) || !lights.size || preview) {
       retryAccess.hidden = false;
       clearControls("Home access is unavailable. This page will check again.");
       statusLine.textContent = "Access unavailable. The page will check again.";

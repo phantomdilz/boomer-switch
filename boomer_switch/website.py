@@ -107,6 +107,10 @@ class WebsiteApplication:
                 result.update(self.rendezvous.display_state(raw, environ or {}))
                 if len(result["lights"]) == 1:
                     result["light"] = result["lights"][0]
+            elif status == "approved":
+                remembered = self.rendezvous.remembered_lights(raw, environ or {})
+                if remembered is not None:
+                    result["remembered_lights"] = remembered
         if self.rendezvous is None and status == "approved" and self.handoff is not None:
             result["home_entry"] = self.handoff.entry
         return result
