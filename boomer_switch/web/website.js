@@ -317,6 +317,7 @@ function operationError(error, light) {
 async function startOperation(action, lightId, followUp = null) {
   const light = lights.get(lightId);
   if (busy || operation || !homeReady || !light || (action !== "read" && light.needsRefresh)) return;
+  if (noticeUntil && !connection.hidden) { noticeUntil = 0; connection.hidden = true; }
   updates.interrupt();
   const fresh = light.confirmedAt !== null && Date.now() >= light.confirmedAt && Date.now() - light.confirmedAt < 4000;
   if (action !== "read" && !fresh && !directCommands) { followUp = action; action = "read"; }

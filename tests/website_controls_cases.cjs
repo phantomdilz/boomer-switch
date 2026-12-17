@@ -370,6 +370,11 @@ test("a tap refused with 503 shows a message, keeps the lamp state and is not re
   await f.tick(3);assert.ok(f.autoPosts.length>updatesBefore);assert.equal(message.hidden,false);
   await f.tick();assert.equal(message.hidden,true);
   assert.equal(tapRequests(),before+1);
+  f.failStatus=503;await f.light("desk").toggle.click();
+  assert.equal(message.hidden,false);
+  f.failStatus=0;await f.light("desk").toggle.click();
+  assert.equal(message.hidden,true);
+  assert.equal(tapRequests(),before+3);
 });
 test("queued taps are dropped on disconnect and on page hidden",async()=>{
   for(const how of ["disconnect","hidden"]) {
