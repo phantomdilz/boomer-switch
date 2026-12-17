@@ -161,6 +161,22 @@ class HomeRendezvous:
                     'states':StateUpdates.snapshots(db,current,catalog,self.store.clock()),
                     'automatic_updates':True}
 
+    def remembered_lights(self, raw, environ):
+        try:
+            peer = self.peer(environ)
+        except AccessDenied:
+            return None
+        with self.store._transaction() as db:
+            if not self._approved(db, _digest(raw)):
+                return None
+            current = db.execute('SELECT * FROM home_connection WHERE id=1').fetchone()
+            if (current is None or not current['valid'] or current['peer'] != peer
+                    or not 0 <= self.store.clock() - current['seen'] < self.idle + self.GRACE):
+                return None
+            states = dict(db.execute('SELECT light_id,state FROM home_last_state'))
+            return [{**light, 'remembered_state': states.get(light['light_id'])}
+                    for light in self._catalog(current)]
+
     def display(self, raw, environ):
         values = self.display_lights(raw, environ)
         if len(values) != 1:

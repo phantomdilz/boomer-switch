@@ -106,6 +106,59 @@ const known=async(f,id)=>{await f.light(id).refresh.click();await f.tick();};
 const actions=f=>f.posts.map(p=>[p.action,p.light_id]);
 const text=(f,id)=>f.light(id).stateLine.textContent;
 const element=(f,id)=>f.document.querySelector(id);
+const idleAccess = {
+  status:"approved", home_ready:false,
+  remembered_lights:catalog.map((light, index)=>({...light, remembered_state:["on", "off", null][index]})),
+};
+test("idle access shows disabled remembered rows until home is ready",async()=>{
+  const f=await fixture(idleAccess,true);
+  f.performReads=false;
+  const desk=f.light("desk"), hall=f.light("hall");
+  assert.equal(element(f,"#controls").hidden,false);
+  assert.equal(element(f,"#connection").hidden,false);
+  assert.match(element(f,"#connection").textContent,/^Connecting to the lights…/);
+  assert.equal(desk.card.children[0].textContent,"Desk lamp");
+  assert.deepEqual(element(f,"#rooms").children.map(room=>room.dataset.room),["Hall","Study"]);
+  assert.equal(text(f,"desk"),"On · updating…");
+  assert.equal(text(f,"window"),"Off · updating…");
+  assert.equal(text(f,"hall"),"updating…");
+  assert.equal(desk.toggle.hidden,false);
+  assert.equal(hall.refresh.hidden,true);
+  for (const {light_id} of catalog) {
+    const light=f.light(light_id);
+    assert.equal(light.toggle.disabled,true);
+    assert.equal(light.refresh.disabled,true);
+  }
+  await desk.toggle.click();
+  await desk.toggle.listeners.click[0]();
+  await f.tick(3);
+  assert.equal(f.requests.some(request=>request.path==="api/lights"),false);
+  assert.match(element(f,"#connection").textContent,/^Connecting to the lights…/);
+
+  f.access={status:"approved",home_ready:true,lights:catalog};
+  await f.tick(3);
+  assert.equal(f.light("desk").card,desk.card);
+  assert.equal(desk.toggle.disabled,false);
+  assert.equal(element(f,"#connection").hidden,true);
+  assert.equal(text(f,"desk"),"On · updating…");
+  await desk.toggle.click();
+  assert.deepEqual(actions(f),[["off","desk"]]);
+  await f.tick();
+  assert.equal(text(f,"desk"),"Off");
+});
+test("idle rows disappear if remembered lights are no longer available",async()=>{
+  for (const access of [{status:"approved",home_ready:false},
+    {status:"approved",home_ready:false,home_status:"source_mismatch"}, {status:"denied"}]) {
+    const f=await fixture(idleAccess);
+    assert.equal(f.eval("lights.size"),3);
+    f.access=access;
+    await f.tick(3);
+    assert.equal(f.eval("lights.size"),0);
+    assert.equal(element(f,"#controls").hidden,true);
+    assert.equal(element(f,"#rooms").textContent,"");
+    assert.equal(element(f,"#room-picker").textContent,"");
+  }
+});
 test("a server without automatic-update capability keeps the explicit-read fallback",async()=>{
   const f=await fixture();
   assert.equal(f.eval("lights.size"),3);
