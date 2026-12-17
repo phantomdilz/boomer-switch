@@ -22,7 +22,7 @@ Relative file paths resolve from the configuration file's directory.
 The selected physical identity and website URL bind the operation journal. A different lamp or website cannot reuse it.
 On upgrade, keep the existing physical target's journal path in `operation_db` so unresolved dispatch records remain effective.
 
-The journal creates a stable random agent ID and saves the next poll sequence before each network try.
+The journal creates a stable random agent ID and reserves 100 poll sequence numbers at a time. A restart skips unused numbers.
 Run one home process per journal. The process lock rejects a second normal runner.
 
 ### Multiple selected lights
