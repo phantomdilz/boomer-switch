@@ -195,7 +195,7 @@ class WebsiteApplication:
                 body = self._body(environ, raw)
                 payload = self.rendezvous.enqueue(raw, environ, body)
                 if payload.get('background') is True:
-                    payload = self._access(raw,environ) | {'next_update_ms':2000,'state_time':payload['state_time']}
+                    payload = self._access(raw,environ) | {'state_time':payload['state_time']}
                 status = "202 Accepted"
             elif method == "GET" and path.startswith("/api/operations/") and self.rendezvous is not None:
                 payload = self.rendezvous.operation(raw, environ, path.rsplit("/",1)[1])

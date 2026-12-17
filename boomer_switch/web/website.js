@@ -27,6 +27,7 @@ let homeReady = false;
 let operation = null;
 let version = 0;
 let lastAccess = 0;
+let noticeUntil = 0;
 let catalogSignature = "";
 let legacyCatalog = false;
 let directCommands = false;
@@ -93,6 +94,7 @@ async function request(path, body, timeout = 10000) {
   return result;
 }
 function connectionMessage(text, error = false) {
+  noticeUntil = 0;
   connection.dataset.level = error ? "error" : "info";
   connection.setAttribute("role", error ? "alert" : "status");
   if (connection.textContent !== text) connection.textContent = text;
@@ -102,6 +104,7 @@ function text(element, value) {
 }
 function syncControls() {
   const now = Date.now();
+  if (noticeUntil && now >= noticeUntil) connection.hidden = true;
   for (const light of lights.values()) {
     const pending = operation?.lightId === light.light_id;
     const queued = queue.find(item => item.lightId === light.light_id);
@@ -263,7 +266,7 @@ function show(result) {
     if (automaticUpdates) showStates(result);
     updates.setActive(automaticUpdates && !document.hidden);
     controls.hidden = false;
-    connection.hidden = true;
+    connection.hidden = Date.now() >= noticeUntil;
     syncControls();
   }
   statusLine.hidden = lights.size > 0;
@@ -314,6 +317,7 @@ function operationError(error, light) {
 async function startOperation(action, lightId, followUp = null) {
   const light = lights.get(lightId);
   if (busy || operation || !homeReady || !light || (action !== "read" && light.needsRefresh)) return;
+  if (noticeUntil && !connection.hidden) { noticeUntil = 0; connection.hidden = true; }
   updates.interrupt();
   const fresh = light.confirmedAt !== null && Date.now() >= light.confirmedAt && Date.now() - light.confirmedAt < 4000;
   if (action !== "read" && !fresh && !directCommands) { followUp = action; action = "read"; }
@@ -330,7 +334,12 @@ async function startOperation(action, lightId, followUp = null) {
   } catch (error) {
     if (operation !== current) return;
     // 503 on sending: the server stored nothing, so the lamp keeps its state and nothing is resent.
-    if (error.status === 503) { queue.length = 0; operation = null; }
+    if (error.status === 503) {
+      queue.length = 0; operation = null;
+      connection.hidden = false;
+      connectionMessage("Home is busy. Tap again.");
+      connection.dataset.level = "reconnecting"; noticeUntil = Date.now() + 4000;
+    }
     else operationError(error, light);
   } finally { busy = false; syncControls(); }
 }
