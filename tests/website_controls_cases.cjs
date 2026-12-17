@@ -159,6 +159,16 @@ test("idle rows disappear if remembered lights are no longer available",async()=
     assert.equal(element(f,"#room-picker").textContent,"");
   }
 });
+test("idle rows expire after a previously connected page shows them",async()=>{
+  const f=await fixture();
+  f.access=idleAccess;
+  await f.tick(3);
+  assert.equal(f.eval("preview"),true);
+  f.access={status:"approved",home_ready:false};
+  await f.tick(3);
+  assert.equal(f.eval("lights.size"),0);
+  assert.equal(element(f,"#controls").hidden,true);
+});
 test("a server without automatic-update capability keeps the explicit-read fallback",async()=>{
   const f=await fixture();
   assert.equal(f.eval("lights.size"),3);

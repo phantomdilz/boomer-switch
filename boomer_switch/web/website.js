@@ -276,8 +276,7 @@ function show(result) {
       }
       controls.hidden = false;
       syncControls();
-    } else if (approved && !mismatch && connected) {
-      preview = false;
+    } else if (approved && !mismatch && connected && !preview) {
       suspend(message);
     }
     else { clearControls(message); connectionMessage(message, mismatch); }

@@ -170,8 +170,10 @@ class HomeRendezvous:
             if not self._approved(db, _digest(raw)):
                 return None
             current = db.execute('SELECT * FROM home_connection WHERE id=1').fetchone()
-            if (current is None or not current['valid'] or current['peer'] != peer
-                    or not 0 <= self.store.clock() - current['seen'] < self.idle + self.GRACE):
+            if current is None or not current['valid'] or current['peer'] != peer:
+                return None
+            observation_limit = self.GRACE if current['active'] else self.idle + self.GRACE
+            if not 0 <= self.store.clock() - current['seen'] < observation_limit:
                 return None
             states = dict(db.execute('SELECT light_id,state FROM home_last_state'))
             return [{**light, 'remembered_state': states.get(light['light_id'])}

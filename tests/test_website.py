@@ -736,6 +736,7 @@ def test_idle_access_shows_remembered_lights_only_to_approved_home_guests(hosted
                                  REMOTE_ADDR=peer, **{"boomer.direct_peer": True})[2])
 
     assert "remembered_lights" not in access()
+    now += rv.idle
     unread = {"light_id": "hall-lamp", "name": "Hall lamp", "room": "Hall"}
     rv.machine(env(), "/home/poll", {
         "agent_id": AGENT, "sequence": 1, "request_id": str(uuid.uuid4()),
@@ -760,6 +761,26 @@ def test_idle_access_shows_remembered_lights_only_to_approved_home_guests(hosted
     poll(rv, 3)
     store.operator("revoke", "guest@example.invalid")
     assert "remembered_lights" not in access()
+
+
+def test_active_connection_stops_disclosing_lights_at_grace(hosted):
+    from boomer_switch.home_rendezvous import HomeRendezvous
+    from test_rendezvous import A, KEY, poll
+
+    app, store, _ = hosted
+    cookie, _ = verify(hosted)
+    store.operator("approve", "guest@example.invalid")
+    rv = app.rendezvous = HomeRendezvous(store, KEY)
+    now = store.clock()
+    store.clock = lambda: now
+    poll(rv, 1)
+    with store._transaction() as db:
+        db.execute("UPDATE home_connection SET active=1")
+    now += rv.GRACE
+    result = json.loads(invoke(app, "/api/access", cookie=cookie, REMOTE_ADDR=A,
+                               **{"boomer.direct_peer": True})[2])
+    assert result["home_ready"] is False
+    assert "remembered_lights" not in result
 
 
 def test_verification_mail_states_ten_minute_lifetime(hosted):
