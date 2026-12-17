@@ -75,6 +75,7 @@ class OutboundJournal(CommandJournal):
     def __init__(self, path, device_id, website_url, *, clock=time.time):
         super().__init__(path, device_id, allow_fleet=getattr(self, "fleet", False))
         self.clock = clock
+        self._poll_sequence = self._poll_high_water = 0
         binding = hashlib.sha256(website_url.encode()).hexdigest()
         with self._transaction() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -98,11 +99,15 @@ class OutboundJournal(CommandJournal):
             db.close()
 
     def next_poll(self):
-        with self._transaction() as db:
-            db.execute("BEGIN IMMEDIATE")
-            value = integer(db.execute("SELECT sequence FROM outbound_agent WHERE id=1").fetchone()[0] + 1)
-            db.execute("UPDATE outbound_agent SET sequence=? WHERE id=1", (value,))
-        return {"agent_id": self.agent_id, "sequence": value, "request_id": str(uuid.uuid4())}
+        if self._poll_sequence == self._poll_high_water:
+            with self._transaction() as db:
+                db.execute("BEGIN IMMEDIATE")
+                stored = db.execute("SELECT sequence FROM outbound_agent WHERE id=1").fetchone()[0]
+                high_water = integer(stored + 100)
+                db.execute("UPDATE outbound_agent SET sequence=? WHERE id=1", (high_water,))
+            self._poll_sequence, self._poll_high_water = stored, high_water
+        self._poll_sequence += 1
+        return {"agent_id": self.agent_id, "sequence": self._poll_sequence, "request_id": str(uuid.uuid4())}
 
     def receipt(self, operation):
         with self._transaction() as db:

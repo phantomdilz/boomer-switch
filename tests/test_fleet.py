@@ -148,7 +148,7 @@ def test_migration_retains_agent_sequence_receipts_and_only_anchor_marks(tmp_pat
     saved = old.pending()
     journal = FleetJournal(path, LIGHTS, SITE, clock=lambda: 1000)
     assert journal.agent_id == old.agent_id and journal.pending() == saved
-    assert journal.next_poll()["sequence"] == first["sequence"] + 1
+    assert journal.next_poll()["sequence"] == first["sequence"] + 100
     journal.reconcile_target(LIGHTS[1].light_id)
     assert journal.command_status(operation) == "unknown"
     with pytest.raises(DuplicateCommand):

@@ -189,9 +189,31 @@ def test_durable_poll_counter_skips_lost_attempt_and_rejects_other_site_or_devic
     first = journal.next_poll()
     reopened = OutboundJournal(journal.path, LIGHT.device_id, SITE)
     second = reopened.next_poll()
-    assert first["sequence"] == 1 and second["sequence"] == 2 and first["agent_id"] == second["agent_id"]
+    assert first["sequence"] == 1 and second["sequence"] == 101 and first["agent_id"] == second["agent_id"]
     with pytest.raises(ValueError): OutboundJournal(journal.path, "other-synthetic-device", SITE)
     with pytest.raises(ValueError): OutboundJournal(journal.path, LIGHT.device_id, SITE + "/other")
+
+
+def test_poll_reserves_one_block_per_transaction(tmp_path, monkeypatch):
+    journal = OutboundJournal(tmp_path / "operations.sqlite", LIGHT.device_id, SITE)
+    transaction = journal._transaction
+    reservations = []
+
+    def track_transaction():
+        reservations.append(1)
+        return transaction()
+
+    def stored_sequence():
+        with transaction() as db:
+            return db.execute("SELECT sequence FROM outbound_agent WHERE id=1").fetchone()[0]
+
+    monkeypatch.setattr(journal, "_transaction", track_transaction)
+    assert journal.next_poll()["sequence"] == 1
+    assert stored_sequence() == 100
+    assert [journal.next_poll()["sequence"] for _ in range(99)] == list(range(2, 101))
+    assert stored_sequence() == 100 and len(reservations) == 1
+    assert journal.next_poll()["sequence"] == 101
+    assert stored_sequence() == 200 and len(reservations) == 2
 
 
 def test_poll_and_receipt_operations_close_their_database_handles(tmp_path, monkeypatch):
