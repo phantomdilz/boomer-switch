@@ -412,7 +412,7 @@ async function refresh() {
   } catch (error) {
     if (started !== version) return;
     entry.invalidate(); homeReady = false; connection.hidden = false;
-    if (gone(error) || !lights.size) {
+    if (gone(error) || !lights.size || preview) {
       retryAccess.hidden = false;
       clearControls("Home access is unavailable. This page will check again.");
       statusLine.textContent = "Access unavailable. The page will check again.";

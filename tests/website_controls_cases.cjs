@@ -146,6 +146,17 @@ test("idle access shows disabled remembered rows until home is ready",async()=>{
   await f.tick();
   assert.equal(text(f,"desk"),"Off");
 });
+test("a failed access request clears the remembered lamp preview",async()=>{
+  const f=await fixture(idleAccess);
+  const rooms=element(f,"#rooms");
+  assert.equal(rooms.children.length,2);
+  assert.match(rooms.textContent,/Desk lamp/);
+  f.failStatus=500;
+  f.failPath="api/access";
+  await f.tick(3);
+  assert.equal(rooms.children.length,0);
+  assert.equal(rooms.textContent,"");
+});
 test("idle rows disappear if remembered lights are no longer available",async()=>{
   for (const access of [{status:"approved",home_ready:false},
     {status:"approved",home_ready:false,home_status:"source_mismatch"}, {status:"denied"}]) {
